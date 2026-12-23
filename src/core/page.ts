@@ -9,6 +9,7 @@ import { firstImage, getRecords, listRecords, loadDictionary } from "./records";
 import { activeRelations, fieldsOf, findField, findTable } from "./schema";
 import { active, type Schema } from "./tx";
 import { renderMarkdown } from "../shared/links";
+import { diffOrder, meanOrder } from "./compare";
 
 type Lite = Row; // id, table_id, title, reading, summary, props
 interface Edge { rid: string; props: Row; row: Lite }
@@ -148,6 +149,22 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
     const via = x.group_by === "via";
     const kept = entries.filter((e) => refs.where.every((c: any) => hit(e, c)) && (via || e.target?.id !== r.id));
 
+    if (x.as === "compare") {
+      const f = refs.sort?.on === "via" ? refs.sort.field : undefined;
+      const key = (y: Lite) => { const v: any = f && y.props[f.id]; return v === undefined ? undefined : f!.type === "date" ? v.value : f!.type === "datetime" ? v.utc : f!.type === "select" ? (f!.config.options ?? []).findIndex((o: Row) => o.id === v[0]) : v; };
+      const sign = x.sort?.dir === "desc" ? -1 : 1;
+      const all = first(r.id, path[0]).map((v) => ({ row: v.row, k: key(v.row) }));
+      if (f) all.sort((a, c) => (a.k === undefined ? 1 : c.k === undefined ? -1 : a.k < c.k ? -sign : a.k > c.k ? sign : 0));
+      const items = new Map(kept.map((e) => [e.target!.id as string, e.target!]));
+      const cols = all.map(({ row }) => ({ row, ids: kept.filter((e) => e.via!.id === row.id).map((e) => e.target!.id as string) })).filter((c) => c.ids.length).slice(0, 60);
+      const rows = meanOrder(cols.map((c) => c.ids)).slice(0, 400);
+      return {
+        ...base, total: cols.length, groups: [], missing: all.length - cols.length,
+        cols: cols.map((c, i) => ({ ...b.item(c.row), size: c.ids.length, ...(f && !f.config.spoiler ? { by: b.cell(f, c.row.props[f.id]) } : {}), ...(i ? { diff: diffOrder(cols[i - 1].ids, c.ids) } : {}) })),
+        rows: rows.map((id) => ({ ...b.item(items.get(id)!), summary: undefined, at: cols.map((c) => c.ids.flatMap((y, i) => (y === id ? [i + 1] : []))) })),
+      };
+    }
+
     const cells = (es: Entry[]): Row[] => {
       const out: Row[] = [];
       if (!x.with && !two) for (const f of fieldsOf(s, path[0].r.id)) if (f.id !== refs.group?.field?.id) { const c = es[0].rels[0].props[f.id] === false ? undefined : b.cell(f, es[0].rels[0].props[f.id]); if (c) out.push(c); }
@@ -247,7 +264,7 @@ const isEmptyBlock = (x: Row, rec: Row): boolean => {
     case "body": return !rec.html.body;
     case "fields": case "images": case "map": return !x.cells.length;
     case "text": return !x.has;
-    case "links": return x.as === "strip" ? !x.strip.length : !x.groups.length;
+    case "links": return x.as === "strip" ? !x.strip.length : x.as === "compare" ? x.cols.length < 2 : !x.groups.length;
     case "neighbors": return !x.rows.length;
     case "backlinks": return !rec.backlinks.length;
     case "sources": return !rec.citations.some((c: Row) => c.adopted);
@@ -427,6 +444,11 @@ function blockText(x: Row, rec?: Row): string {
     case "links": {
       const head = `${h}［${x.as}${x.fold ? "・折りたたみ" : ""}］${x.total}件`;
       if (x.as === "strip") return `${head}：全${x.strip.length}件の帯のうち${x.strip.filter((y: Row) => y.on).length}件に色`;
+      if (x.as === "compare") {
+        const name = new Map(x.rows.map((y: Row) => [y.id, y.title]));
+        const names = (ids: string[]) => ids.map((y) => name.get(y)).join("、");
+        return `${h}［compare］${x.cols.length}件を比較${x.missing ? `（中身のない${x.missing}件を除く）` : ""}\n${x.cols.map((c: Row) => `  - ${c.title}：${c.size}件${c.diff ? `、増＝${names(c.diff.in) || "なし"}、減＝${names(c.diff.out) || "なし"}、順番の変化＝${c.diff.moved.length}件` : ""}`).join("\n")}`;
+      }
       return `${head}\n${x.groups.map((g: Row) => `${g.label ? `  【${g.label}】${g.items.length}件\n` : ""}${some(g.items)}`).join("\n")}`;
     }
     case "view": return `${h}\n${viewText(x)}`;

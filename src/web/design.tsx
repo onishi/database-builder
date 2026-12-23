@@ -20,7 +20,7 @@ const swap = <T,>(xs: T[], i: number, j: number): T[] => { const n = [...xs]; [n
 
 const PAGE_PARTS: Opt[] = [["body", "本文"], ["links", "つながり"], ["fields", "項目の表"], ["text", "長文の項目"], ["images", "画像"], ["neighbors", "前後の移動"], ["map", "地図"], ["note", "自分の記録"], ["backlinks", "触れているページ"], ["sources", "出典"]];
 const TOP_PARTS: Opt[] = [["view", "一覧（ビュー）"], ["recent", "新しいもの・これから"], ["ranking", "つながりの多い順"], ["choices", "選択肢ごとの入口"], ["text", "文章"], ["tables", "メニューの一覧"], ["updated", "最近の更新"]];
-const STYLES: Opt[] = [["list", "一覧"], ["tiles", "札"], ["cards", "カード"], ["inline", "1行"], ["strip", "分布の帯"]];
+const STYLES: Opt[] = [["list", "一覧"], ["tiles", "札"], ["cards", "カード"], ["inline", "1行"], ["strip", "分布の帯"], ["compare", "比較の表"]];
 
 /** 部品の並び。順番を変え、開いて中を直す */
 function Parts({ xs, kinds, set, form, move }: { xs: Row[]; kinds: Opt[]; set: (xs: Row[]) => void; form: (x: Row, up: (p: Row) => void) => ReactNode; move?: (x: Row, i: number) => ReactNode }) {
@@ -31,7 +31,7 @@ function Parts({ xs, kinds, set, form, move }: { xs: Row[]; kinds: Opt[]; set: (
 }
 
 /** まだ選び終えていない部品は、プレビューにも保存にも含めない */
-const ready = (x: Row): boolean => ({ links: () => !!x.path?.[0] && (x.as !== "strip" || !!x.strip_view), fields: () => !!x.fields?.length, text: () => !!(x.field || x.text), neighbors: () => !!x.views?.length, view: () => !!x.view, recent: () => !!(x.view && x.date), ranking: () => !!(x.view && x.by), choices: () => !!(x.table && x.field) } as Record<string, () => boolean>)[x.type]?.() ?? true;
+const ready = (x: Row): boolean => ({ links: () => !!x.path?.[0] && (x.as !== "strip" || !!x.strip_view) && (x.as !== "compare" || !!x.path[1]), fields: () => !!x.fields?.length, text: () => !!(x.field || x.text), neighbors: () => !!x.views?.length, view: () => !!x.view, recent: () => !!(x.view && x.date), ranking: () => !!(x.view && x.by), choices: () => !!(x.table && x.field) } as Record<string, () => boolean>)[x.type]?.() ?? true;
 const readyPage = (p: Row): Row => ({ ...p, ...Object.fromEntries(["main", "side", "bottom"].filter((a) => p[a]).map((a) => [a, p[a].filter(ready).map((x: Row) => ({ ...x, ...(x.where ? { where: x.where.filter((c: Row) => c.by && c.in?.length) } : {}) }))])) });
 
 function PageForm({ x, up, t }: { x: Row; up: (p: Row) => void; t: Row }) {
@@ -62,8 +62,9 @@ function LinksForm({ x, up, t }: { x: Row; up: (p: Row) => void; t: Row }) {
     <Pick label="たどるつながり" v={x.path?.[0]} opts={stepOpts(s, t)} set={(p) => up({ ...reset, path: p ? [p] : undefined })} />
     {mid && <Pick label="さらにその先（中間を飛ばす）" v={x.path?.[1]} opts={stepOpts(s, mid)} set={(p) => up({ ...reset, path: p ? [x.path[0], p] : [x.path[0]] })} />}
     {mid && <><Txt label="見出し" v={x.title} set={(title) => up({ title })} />
-      <Pick label="形" none={null} v={x.as ?? "list"} opts={STYLES} set={(as) => up({ as })} />
-      {x.as === "strip" ? <Pick label="全体の並びに使うビュー" v={x.strip_view} opts={viewOpts(s, end)} set={(strip_view) => up({ strip_view })} /> : <>
+      <Pick label="形" none={null} v={x.as ?? "list"} opts={STYLES.filter(([k]) => two || k !== "compare")} set={(as) => up({ as })} />
+      {x.as === "strip" ? <Pick label="全体の並びに使うビュー" v={x.strip_view} opts={viewOpts(s, end)} set={(strip_view) => up({ strip_view })} /> : x.as === "compare" ? <>
+        <Pick label="列の並び順" none="標準" v={x.sort?.by} opts={uniq.filter(([k]) => k.startsWith("via") && !k.includes("rlt_"))} set={(by) => up({ sort: by ? { by, dir: "asc" } : undefined })} /></> : <>
         <Many label="横に添える項目" v={x.with} opts={uniq} set={(xs) => up({ with: xs.length ? xs : undefined })} />
         <Pick label="見出しで分ける" v={x.group_by} opts={[...(two ? [["via", `${mid.name}ごと`] as Opt] : []), ...uniq]} set={(group_by) => up({ group_by })} />
         <Pick label="並べ替え" none="標準" v={x.sort?.by} opts={[["title", "名前"], ["count", "つながりの多さ"], ...uniq.filter(([k]) => !k.startsWith("via"))]} set={(by) => up({ sort: by ? { by, dir: by === "count" ? "desc" : "asc" } : undefined })} />
