@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { A, call, clearUnsaved, duration, fileUrl, navigate, op, relationsFor, State, tableOf, useAct, useDb, useLoad, useToast, useUnsaved, Value, type Row } from "./lib";
+import { CitationDialog, CsvDialog, downloadCsv, GridEdit, PasteDialog, SetFieldDialog } from "./bulk";
+import { LocationInput } from "./map";
 import { defaultColumns, columnName, Pager, Prose, VERIFY } from "./view";
 
 // ---------------------------------------------------------------- レコード一覧
@@ -11,21 +13,28 @@ export function EditTable({ tableKey, newTitle }: { tableKey?: string; newTitle:
   const [q, setQ] = useState("");
   const [dq, setDq] = useState("");
   const [sel, setSel] = useState<Set<string>>(new Set());
+  const [mode, setMode] = useState<"" | "grid" | "csv" | "set">("");
+  const toast = useToast();
   useEffect(() => { const h = setTimeout(() => setDq(q), 250); return () => clearTimeout(h); }, [q]);
-  useEffect(() => { setSel(new Set()); setQ(""); setDq(""); }, [t?.id]);
+  useEffect(() => { setSel(new Set()); setQ(""); setDq(""); setMode(""); }, [t?.id]);
   if (!t) return <p className="empty">まだテーブルがありません。<A href={`/d/${db.id}/edit/schema`}>構造を作る</A></p>;
   if (newTitle !== null) return (
     <div><h1>「{newTitle}」を作る</h1><p>どのテーブルに入れますか？</p>
       <div className="shelf">{db.schema.tables.filter((x: Row) => !x.title_template).map((x: Row) => <A key={x.id} href={`/d/${db.id}/edit/new/${encodeURIComponent(x.key)}?title=${encodeURIComponent(newTitle)}`}><strong>{x.name}</strong></A>)}</div></div>
   );
+  if (mode === "grid") return <GridEdit key={t.id} t={t} onClose={() => setMode("")} />;
   const cols = defaultColumns(db.schema, t);
   const relKey = (c: string) => relationsFor(db.schema, t).find((x) => x.rel.key === c);
   return (
     <div>
       <div className="bar"><h1>{t.name}</h1>
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="絞り込む" aria-label="絞り込む" />
+        {sel.size > 0 && <button onClick={() => setMode("set")}>{sel.size}件をまとめて変える</button>}
         {sel.size > 0 && <button className="danger" onClick={async () => { if (await act("delete_records", { database_id: db.id, ids: [...sel] }, { done: `${sel.size}件をごみ箱に入れました`, after: db.reload })) setSel(new Set()); }}>{sel.size}件を削除</button>}
         <A className="btn primary" href={`/d/${db.id}/edit/new/${encodeURIComponent(t.key)}`}>追加</A></div>
+      <p className="acts"><button onClick={() => setMode("grid")}>表で編集</button><button onClick={() => setMode("csv")}>CSVを取り込む</button><button onClick={() => downloadCsv(db.id, t).catch((e) => toast({ text: e.message, error: true }))}>CSVで書き出す</button></p>
+      {mode === "csv" && <CsvDialog t={t} onClose={() => setMode("")} />}
+      {mode === "set" && <SetFieldDialog t={t} ids={[...sel]} Input={(p) => <FieldInput key={p.f.id} {...p} />} onClose={() => setMode("")} onDone={() => (setMode(""), setSel(new Set()))} />}
       <Pager deps={[db.id, t.id, dq, db.schema]} load={(cursor) => op("search_records", { database_id: db.id, table: t.id, query: dq, cursor, limit: 100 })}
         render={(rs) => <div className="scroll"><table className="grid"><thead><tr><th><input type="checkbox" aria-label="すべて選ぶ" checked={rs.length > 0 && rs.every((r) => sel.has(r.id))} onChange={(e) => setSel(e.target.checked ? new Set(rs.map((r) => r.id)) : new Set())} /></th><th>名前</th>{cols.map((c) => <th key={c}>{columnName(db.schema, t, c)}</th>)}</tr></thead>
           <tbody>{rs.map((r) => <tr key={r.id}><td><input type="checkbox" aria-label={`${r.title}を選ぶ`} checked={sel.has(r.id)} onChange={(e) => setSel((s) => { const n = new Set(s); e.target.checked ? n.add(r.id) : n.delete(r.id); return n; })} /></td>
@@ -62,6 +71,7 @@ export function FieldInput({ f, v, set, id }: { f: Row; v: any; set: (v: any) =>
           const file = e.target.files?.[0]; if (!file) return; setUp(true);
           try { const r = await call(`/api/files/${db.id}`, { method: "POST", body: file }); set([...v, { asset: r.asset_id, alt: "" }]); } catch (x) { toast({ text: (x as Error).message, error: true }); } finally { setUp(false); }
         }} /></label>}</div>);
+    case "location": return <LocationInput id={id} v={v} set={set} />;
     case "datetime": return <input id={id} type="datetime-local" value={v} onChange={(e) => set(e.target.value)} />;
     default: return <input id={id} value={v} onChange={(e) => set(e.target.value)} inputMode={f.type === "number" ? "decimal" : f.type === "url" ? "url" : undefined}
       placeholder={({ date: "2008、2008-05、2008-05-02", duration: "4:05 か 2:05:00", url: "https://" } as Row)[f.type]} />;
@@ -125,6 +135,8 @@ function RecordForm({ r, table: t, initialTitle, reload }: { r?: Row; table?: Ro
   const [d, setD] = useState(first);
   const dirty = JSON.stringify(d) !== JSON.stringify(first);
   useUnsaved(dirty);
+  const [pasting, setPasting] = useState("");
+  const [citing, setCiting] = useState(false);
   const drag = useRef<{ rel: string; i: number } | null>(null);
   if (!t) return <p className="empty">テーブルが見つかりません。</p>;
   const set = (p: Partial<typeof d>) => setD((x) => ({ ...x, ...p }));
@@ -165,10 +177,11 @@ function RecordForm({ r, table: t, initialTitle, reload }: { r?: Row; table?: Ro
   );
   const others = (r?.citations ?? []).filter((c: Row) => !c.adopted && c.value !== null);
   return (
-    <form className="form" onSubmit={(e) => (e.preventDefault(), void save())} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); void save(); } }}>
+    <><form className="form" onSubmit={(e) => (e.preventDefault(), void save())} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); void save(); } }}>
       <div className="bar sticky"><h1>{r ? r.title : `${t.name}を追加`}</h1>
         {r && <A className="btn" href={`/d/${db.id}/r/${r.id}`}>見る</A>}
         {r && <A className="btn" href={`/d/${db.id}/edit/history?target=${r.id}`}>履歴</A>}
+        {r && <button type="button" disabled={dirty} title={dirty ? "先に保存してください" : undefined} onClick={() => setCiting(true)}>出典を付ける</button>}
         {r && <button type="button" className="danger" onClick={async () => { if (await act("delete_records", { database_id: db.id, ids: [r.id] }, { done: "ごみ箱に入れました", after: db.reload })) (clearUnsaved(), navigate(`/d/${db.id}/edit/t/${encodeURIComponent(t.key)}`)); }}>削除</button>}
         <button className="primary" disabled={busy || (!!r && !dirty)}>{busy ? "保存中…" : "保存"}</button></div>
       {t.title_template ? fieldRow("名前", <p className="auto">{r?.title ?? "つながりから自動で付きます"}</p>) : fieldRow("名前", <input id="title" required value={d.title} onChange={(e) => set({ title: e.target.value })} autoFocus={!r} />, { id: "title", by: r?.origins.title })}
@@ -189,6 +202,8 @@ function RecordForm({ r, table: t, initialTitle, reload }: { r?: Row; table?: Ro
               <button type="button" onClick={() => setLinks(k, (ls) => (l.relation_id ? ls.map((y) => (y.k === l.k ? { ...y, removed: true } : y)) : ls.filter((y) => y.k !== l.k)))}>外す</button>
             </li>))}</ol>
           {(!single || !alive.length) && <Picker table={x.other} onPick={(p) => setLinks(k, (ls) => [...ls, { k: crypto.randomUUID(), ...p, values: Object.fromEntries(x.rel.fields.map((f: Row) => [f.key, toInput(f, undefined)])) }])} />}
+          {!single && !x.other.title_template && <button type="button" onClick={() => setPasting(k)}>まとめて貼り付け</button>}
+          {pasting === k && <PasteDialog rel={{ ...x.rel, name: x.label }} other={x.other} onClose={() => setPasting("")} onAdd={(xs) => { setLinks(k, (ls) => [...ls, ...xs.map((p) => ({ k: crypto.randomUUID(), ...p, values: { ...Object.fromEntries(x.rel.fields.map((f: Row) => [f.key, toInput(f, undefined)])), ...p.values } }))]); setPasting(""); }} />}
         </div>)}</div>;
       })}
       {fieldRow("本文", <MarkdownInput id="body" rows={14} v={d.body} set={(body) => set({ body })} recordId={r?.id} />, { id: "body", by: r?.origins.body })}
@@ -198,6 +213,7 @@ function RecordForm({ r, table: t, initialTitle, reload }: { r?: Row; table?: Ro
         {fieldRow("自動リンク", <label className="check"><input type="checkbox" checked={d.autolink} onChange={(e) => set({ autolink: e.target.checked })} />ほかの記事に名前が出てきたらリンクする</label>)}
       </details>
     </form>
+    {citing && r && <CitationDialog r={r} onClose={() => setCiting(false)} after={reload} />}</>
   );
 }
 function Candidate({ c, f, dirty, after }: { c: Row; f: Row; dirty: boolean; after: () => Promise<void> }) {

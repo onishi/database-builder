@@ -20,7 +20,11 @@ export const toUser = (r: Row): User => ({ id: r.id, name: r.name, can_create_da
  */
 export async function admit(env: Env, who: Identity): Promise<User | null> {
   const known = await env.DB.prepare("SELECT * FROM users WHERE iss = ? AND sub = ?").bind(who.iss, who.sub).first<Row>();
-  if (known) return toUser(known);
+  if (known) {
+    // 招待で参加した人は、どのデータベースからも外されたら使えなくなる
+    if (known.is_owner || known.can_create_database || (await env.DB.prepare("SELECT 1 FROM members WHERE user_id = ?").bind(known.id).first())) return toUser(known);
+    return null;
+  }
   const owner = env.OWNER_EMAIL?.trim().toLowerCase();
   if (!owner || who.email_verified !== true || who.email?.trim().toLowerCase() !== owner) return null;
   // is_owner の一意索引により、所有者が既にいれば何も起きない

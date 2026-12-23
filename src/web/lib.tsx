@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 export type Row = Record<string, any>;
 export class ApiError extends Error {
@@ -167,7 +168,8 @@ export const duration = (v: number) => {
   const p = (n: number) => String(n).padStart(2, "0");
   return v >= 3600 ? `${Math.floor(v / 3600)}:${p(Math.floor((v % 3600) / 60))}:${p(v % 60)}` : `${Math.floor(v / 60)}:${p(v % 60)}`;
 };
-export const TYPE_NAMES: Record<string, string> = { text: "短文", markdown: "長文（Markdown）", number: "数値", duration: "長さ（時間）", date: "日付", datetime: "日時", boolean: "はい/いいえ", select: "選択肢", url: "リンク", image: "画像" };
+export const mapUrl = (v: Row) => `https://www.openstreetmap.org/?mlat=${v.lat}&mlon=${v.lng}#map=16/${v.lat}/${v.lng}`;
+export const TYPE_NAMES: Record<string, string> = { text: "短文", markdown: "長文（Markdown）", number: "数値", duration: "長さ（時間）", date: "日付", datetime: "日時", boolean: "はい/いいえ", select: "選択肢", url: "リンク", image: "画像", location: "場所（地図）" };
 
 export function Value({ f, v, db }: { f: Row; v: any; db: string }): ReactNode {
   if (v === undefined) return null;
@@ -183,8 +185,13 @@ export function Value({ f, v, db }: { f: Row; v: any; db: string }): ReactNode {
     case "select": return <>{(Array.isArray(v) ? v : [v]).map((x) => <span key={x} className="chip">{x}</span>)}</>;
     case "url": return <a href={v} target="_blank" rel="noopener noreferrer">{v.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 50)}</a>;
     case "image": return <>{v.map((x: Row) => <img key={x.asset} className="thumb" src={fileUrl(db, x.asset)} alt={x.alt} loading="lazy" />)}</>;
+    case "location": return <a href={mapUrl(v)} target="_blank" rel="noopener noreferrer">{v.address || `${v.lat}, ${v.lng}`}</a>;
     default: return <>{String(v)}</>;
   }
+}
+export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  // 編集フォームの中から開いても入れ子のフォームにならないよう、外に描き、送信やキー操作も外へ伝えない
+  return createPortal(<dialog className={wide ? "wide" : undefined} ref={(e) => { if (e && !e.open) e.showModal(); }} onClose={onClose} onSubmit={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}><header><h2>{title}</h2><button type="button" aria-label="閉じる" onClick={onClose}>×</button></header>{children}</dialog>, document.body);
 }
 export function Spoiler({ on, children }: { on: boolean; children: ReactNode }) {
   const [open, set] = useState(false);

@@ -1,7 +1,7 @@
 import { newId, invalid, type Row } from "./base";
 import { normalize } from "../shared/text";
 
-export const FIELD_TYPES = ["text", "markdown", "number", "duration", "date", "datetime", "boolean", "select", "url", "image"] as const;
+export const FIELD_TYPES = ["text", "markdown", "number", "duration", "date", "datetime", "boolean", "select", "url", "image", "location"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 export interface FieldDef {
@@ -182,6 +182,19 @@ export const TYPES: Record<FieldType, TypeModule> = {
     },
     text: (v: Row[]) => v.map((x) => x.alt).join(" "),
   },
+  location: {
+    parse(v) {
+      const s = typeof v === "string" ? /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*(?:[,(（]\s*(.*?)\s*[)）]?)?\s*$/.exec(v.normalize("NFKC")) : null;
+      if (typeof v === "string" && !s) throw invalid("緯度と経度を 34.9949,135.7850 の形で指定してください");
+      const o = s ? { lat: s[1], lng: s[2], address: s[3] } : (v as Row);
+      const [lat, lng] = [number(o?.lat), number(o?.lng)];
+      if (Math.abs(lat) > 90 || Math.abs(lng) > 180) throw invalid("緯度は-90〜90、経度は-180〜180で指定してください");
+      const address = String(o.address ?? "").trim().slice(0, 300);
+      return { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, ...(address ? { address } : {}) };
+    },
+    text: (v) => `${v.lat},${v.lng}${v.address ? `（${v.address}）` : ""}`,
+    sortPath: ".lat",
+  },
 };
 
 /** 空文字・null・空の選択は「未入力」を意味する。false と 0 は値として残す。 */
@@ -193,7 +206,7 @@ export function parseConfig(type: FieldType, input: Row | undefined, prev: Row =
   const c: Row = { ...prev, ...input };
   const allowed: Record<FieldType, string[]> = {
     text: ["max_length", "unique"], markdown: ["spoiler"], number: ["integer", "unit", "min", "max"], duration: [], date: [],
-    datetime: ["timezone"], boolean: ["true_label", "false_label"], select: ["options", "multiple"], url: ["unique"], image: ["multiple"],
+    datetime: ["timezone"], boolean: ["true_label", "false_label"], select: ["options", "multiple"], url: ["unique"], image: ["multiple"], location: [],
   };
   for (const k of Object.keys(c)) if (![...allowed[type], "spoiler"].includes(k)) delete c[k];
   if (type === "select") {
@@ -204,7 +217,7 @@ export function parseConfig(type: FieldType, input: Row | undefined, prev: Row =
       if (!name || seen.has(normalize(name))) throw invalid(`選択肢「${name}」が空か、重複しています`);
       seen.add(normalize(name));
       const same = old.find((x) => (o.id ? x.id === o.id : normalize(x.name) === normalize(name)));
-      return { id: same?.id ?? newId("opt"), name, ...(o.color ? { color: String(o.color) } : same?.color ? { color: same.color } : {}) };
+      return { id: same?.id ?? newId("opt"), name };
     });
   }
   return c;

@@ -5,7 +5,7 @@ import { normalize } from "../shared/text";
 export type EntityType = "database" | "table" | "field" | "relation_type" | "record" | "relation" | "view";
 
 const ENTITIES: Record<EntityType, { table: string; cols: string[]; json: string[] }> = {
-  database: { table: "databases", cols: ["name", "description", "theme", "settings", "deleted_at", "created_at"], json: ["theme", "settings"] },
+  database: { table: "databases", cols: ["name", "description", "theme", "settings", "design", "deleted_at", "created_at"], json: ["theme", "settings", "design"] },
   table: { table: "tables", cols: ["database_id", "key", "name", "description", "title_template", "autolink", "position", "deleted_at"], json: [] },
   field: { table: "fields", cols: ["database_id", "table_id", "relation_type_id", "key", "name", "description", "type", "required", "config", "position", "deleted_at"], json: ["config"] },
   relation_type: {
@@ -28,11 +28,11 @@ export function parseRow(type: EntityType, row: Row): Row {
   return out;
 }
 
-/** 変更の記録用に平らにする。props と origins は項目ごとに戻せるよう分ける。 */
+/** 変更の記録用に平らにする。props、origins、design は項目ごとに戻せるよう分ける。 */
 export function flatten(type: EntityType, row: Row): Row {
   const out: Row = {};
   for (const c of ENTITIES[type].cols) {
-    if (c === "props" || c === "origins") for (const [k, v] of Object.entries(row[c] ?? {})) out[`${c}.${k}`] = v;
+    if (c === "props" || c === "origins" || c === "design") for (const [k, v] of Object.entries(row[c] ?? {})) out[`${c}.${k}`] = v;
     else out[c] = row[c] ?? null;
   }
   return out;
@@ -51,7 +51,7 @@ export function setPath(row: Row, path: string, v: unknown): void {
   }
 }
 const split = (path: string): [string, string | undefined] => {
-  const m = /^(props|origins)\.(.+)$/.exec(path);
+  const m = /^(props|origins|design)\.(.+)$/.exec(path);
   return m ? [m[1], m[2]] : [path, undefined];
 };
 export const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -63,6 +63,8 @@ export interface Schema {
   relationTypes: Row[];
   views: Row[];
 }
+/** 色の値。style属性に入るため、この形だけを保存する */
+export const HEX = /^#[0-9a-fA-F]{6}$/;
 export const active = <T extends { deleted_at?: string | null }>(xs: T[]) => xs.filter((x) => !x.deleted_at);
 
 /** revision と定義を同じ時点で読む。以降の読み取り中に他の書き込みがあれば、commit が検出する。 */
@@ -178,12 +180,6 @@ export class Tx {
     return out;
   }
 
-  private searchText(r: Row): string {
-    const parts = [r.title, r.reading, ...r.aliases.map((a: Row) => a.name), r.summary, r.body];
-    for (const f of this.schema.fields) if (f.table_id === r.table_id && !f.deleted_at && f.id in r.props) parts.push(TYPES[f.type].text(r.props[f.id], f.config));
-    return normalize(parts.filter(Boolean).join("\n"));
-  }
-
   statements(meta: { summary: string; idempotencyKey?: string; sourceId?: string; reverts?: string; result: unknown }): D1PreparedStatement[] {
     const { db, ctx } = this;
     const out: D1PreparedStatement[] = [];
@@ -197,7 +193,7 @@ export class Tx {
       const vals = e.cols.map((k) => (e.json.includes(k) ? JSON.stringify(c.row[k]) : typeof c.row[k] === "boolean" ? Number(c.row[k]) : (c.row[k] ?? null)));
       let onUpdate = e.cols.map((k) => `${k} = excluded.${k}`).join(", ");
       if (c.type === "record") {
-        const text = this.searchText(c.row);
+        const text = searchTextOf(this.schema, c.row);
         const size = JSON.stringify(c.row).length * 3 + text.length * 3;
         if (size > 1_900_000) throw new AppError("too_large", `「${c.row.title}」が大きすぎます。本文を分けてください`);
         cols.push("search_text", "updated_at");
@@ -229,6 +225,12 @@ export class Tx {
       ...this.extra,
     ];
   }
+}
+
+export function searchTextOf(s: Schema, r: Row): string {
+  const parts = [r.title, r.reading, ...r.aliases.map((a: Row) => a.name), r.summary, r.body];
+  for (const f of s.fields) if (f.table_id === r.table_id && !f.deleted_at && f.id in r.props) parts.push(TYPES[f.type].text(r.props[f.id], f.config));
+  return normalize(parts.filter(Boolean).join("\n"));
 }
 
 export interface TxOptions {

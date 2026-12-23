@@ -295,6 +295,31 @@ async function sharesLink(tx: Tx, rec: Row, tableId: string, links: Row[], refs:
   return false;
 }
 
+/** 今入っている値に、後から根拠を付ける。値は変えない */
+export async function addCitation(tx: Tx, i: { record_id: string; field: string; quote: string; source: ImportInput["source"] }, page: Page): Promise<Row> {
+  const r = (await tx.load("record", [i.record_id]))[0];
+  if (!r || r.deleted_at) throw notFound("レコード");
+  const f = findField(tx.schema, r.table_id, i.field);
+  const key = f?.id ?? i.field;
+  if (!f && !(COMMON as readonly string[]).includes(key)) throw notFound(`フィールド「${i.field}」`);
+  const value = f ? r.props[f.id] : r[key];
+  if (isEmpty(value)) throw invalid("値が入っていない項目には、根拠を付けられません。先に値を入れてください");
+  const url = i.source.url ? new URL(i.source.url) : undefined;
+  if (url) url.hash = "";
+  const v: Verification = page.text === null ? "unverified" : page.text.includes(squash(i.quote)) ? "verified" : "mismatch";
+  if (v === "mismatch") throw invalid("引用がページ内に見つかりません。ページの文をそのまま写してください");
+  const { db, extra } = tx;
+  const known = url ? await db.prepare("SELECT id FROM sources WHERE database_id = ? AND url = ?").bind(tx.databaseId, url.href).first<Row>() : await db.prepare("SELECT id FROM sources WHERE database_id = ? AND url IS NULL AND title = ?").bind(tx.databaseId, i.source.title).first<Row>();
+  const src = (known?.id as string) ?? newId("src");
+  if (!known) extra.push(db.prepare("INSERT INTO sources (id, database_id, url, title, trust, created_at) VALUES (?,?,?,?,?,?)").bind(src, tx.databaseId, url?.href ?? null, i.source.title, i.source.trust ?? "general", tx.at));
+  const snp = newId("snp");
+  extra.push(
+    db.prepare("INSERT INTO source_snapshots (id, source_id, fetched_at, content_hash, fetched_by, error) VALUES (?,?,?,?,?,?)").bind(snp, src, tx.at, page.hash, tx.ctx.via, page.error),
+    db.prepare("INSERT INTO citations (id, database_id, source_id, snapshot_id, change_set_id, record_id, relation_id, target_key, quote, value, verification, adopted, created_at) VALUES (?,?,?,?,?,?,NULL,?,?,?,?,1,?)").bind(newId("cit"), tx.databaseId, src, snp, tx.changeSetId, r.id, key, i.quote, JSON.stringify(value), v, tx.at),
+  );
+  return { record: { id: r.id, title: r.title }, verification: v, source_id: src };
+}
+
 /** 採用しなかった値に切り替える */
 export async function adoptCitation(tx: Tx, id: string): Promise<Row> {
   const c = await tx.db.prepare("SELECT * FROM citations WHERE id = ? AND database_id = ?").bind(id, tx.databaseId).first<Row>();

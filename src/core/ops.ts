@@ -1,8 +1,14 @@
 import { z } from "zod";
 import { AppError, invalid, newId, notFound, now, requireRole, type Ctx, type Role, type Row, type Scope } from "./base";
+import { applyDesign, designInput, menuOf, pageBlock, presentDesign, presentView, saver, stepName, titlesOf, topBlock, VIEW_KINDS, viewConfig } from "./design";
 import { fetchPage, imageType, safeFetch } from "./fetch";
+import { createInvite, listMembers, revokeInvite, setMember, transferOwner } from "./members";
+import { myNotes, writeMyNote } from "./notes";
+import { purgeDatabase, purgeItems } from "./purge";
+import { matchTitles, readTable, writeTable } from "./table";
 import { getChange, listChanges, revertChanges } from "./history";
-import { adoptCitation, importInput, importWithSources } from "./import";
+import { addCitation, adoptCitation, importInput, importWithSources } from "./import";
+import { pageText, recordPage, topPage, viewPage } from "./page";
 import { exportData, importData } from "./portable";
 import { deleteRecords, filterInput, getRecords, listRecords, loadDictionary, mergeRecords, presentRecords, recordInput, restoreItems, sortInput, writeRecords } from "./records";
 import { applySchema, deleteSchemaItems, fieldsOf, findField, findTable, presentSchema, schemaOperation } from "./schema";
@@ -26,6 +32,7 @@ function op<S extends z.ZodRawShape>(o: { name: string; title: string; descripti
     ...o,
     input: z.object(o.shape),
     async run(ctx, input) {
+      if (o.webOnly && ctx.via !== "web") throw new AppError("forbidden", "この操作は画面だけで行えます");
       if (!ctx.scopes.has(o.scope)) throw new AppError("forbidden", `この接続には「${o.scope}」の権限がありません`);
       const p = z.object(o.shape).safeParse(input ?? {});
       if (!p.success) throw invalid("入力が正しくありません", p.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
@@ -81,12 +88,12 @@ op({
 });
 op({
   name: "update_database", title: "データベースの設定", scope: "schema", description: "名前、説明、見た目のテーマを変える。",
-  shape: { ...write, name: z.string().trim().min(1).max(100).optional(), description: z.string().max(1000).optional(), theme: z.object({ accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), font: z.enum(["sans", "serif", "rounded"]).optional(), icon: z.string().max(8).optional() }).optional() },
+  shape: { ...write, name: z.string().trim().min(1).max(100).optional(), description: z.string().max(1000).optional(), theme: designInput.theme },
   run: (ctx, i) => tx(ctx, i, "データベースの設定を変更", async (t) => {
     const d = t.schema.database;
     if (i.name) d.name = i.name;
     if (i.description !== undefined) d.description = i.description;
-    if (i.theme) d.theme = { ...d.theme, ...i.theme };
+    if (i.theme) await applyDesign(t.db, t.schema, { theme: i.theme });
     return { database: { id: d.id, name: d.name, description: d.description, theme: d.theme } };
   }),
 });
@@ -112,7 +119,9 @@ op({
   async run(ctx, i) {
     const s = await loadSchema(ctx.env.DB, i.database_id);
     const { results } = await ctx.env.DB.prepare("SELECT table_id, count(*) AS n FROM records WHERE database_id = ? AND deleted_at IS NULL GROUP BY table_id").bind(i.database_id).all<Row>();
-    return presentSchema(s, Object.fromEntries(results.map((r) => [r.table_id, r.n])));
+    const out = presentSchema(s, Object.fromEntries(results.map((r) => [r.table_id, r.n])));
+    const titles = await titlesOf(ctx.env.DB, i.database_id, s.views.map((v) => v.config));
+    return { ...out, views: out.views.map((v: Row) => ({ ...v, config: presentView(s, v, titles).config })), ...(ctx.via === "web" ? { menu: await menuOf(ctx.env.DB, s), role: await requireRole(ctx, i.database_id, "viewer") } : {}) };
   },
 });
 op({
@@ -201,6 +210,59 @@ op({
   }),
 });
 
+op({
+  name: "match_titles", title: "名前をまとめて照合", scope: "read", shape: { database_id, table: z.string(), titles: z.array(z.string().max(300)).min(1).max(300) },
+  description: "セットリストや収録曲などの名前の一覧を、登録済みのレコードとまとめて照合する。match 一致、candidates 似たものか同名が複数、new 見つからない、を返す。一覧を登録する前に使うと、表記の違いによる二重登録を防げる。",
+  run: async (ctx, i) => matchTitles(ctx.env.DB, await loadSchema(ctx.env.DB, i.database_id), i.table, i.titles),
+});
+op({
+  name: "read_table", title: "表として読む", scope: "read", webOnly: true, description: "", shape: { database_id, table: z.string(), query: z.string().max(200).optional(), cursor: z.string().optional(), limit: z.number().int().min(1).max(200).default(100) },
+  run: async (ctx, i) => readTable(ctx.env.DB, await loadSchema(ctx.env.DB, i.database_id), i),
+});
+op({
+  name: "write_table", title: "表として書く", scope: "write", webOnly: true, description: "",
+  shape: { ...write, table: z.string(), match: z.boolean().default(true), rows: z.array(z.object({ id: z.string().optional(), version: z.number().int().optional(), cells: z.record(z.string(), z.string().max(300_000)) })).min(1).max(300) },
+  run: (ctx, i) => tx(ctx, i, (r) => `表をまとめて保存（新規${r.created}件、更新${r.updated}件）`, (t) => writeTable(t, i)),
+});
+op({
+  name: "search_address", title: "住所から座標を探す", scope: "read", role: "editor", shape: { database_id, query: z.string().trim().min(2).max(200) },
+  description: "日本の住所や地名から緯度と経度を探す（国土地理院）。location 型の値には、必ずこの結果か、利用者か資料が示した座標を使い、推測した座標を入れない。住所は外部のサービスに送られるので、個人の自宅などには使わない。",
+  async run(ctx, i) {
+    const r = await safeFetch(ctx, `https://msearch.gsi.go.jp/address-search/AddressSearch?q=${encodeURIComponent(i.query)}`, { maxBytes: 3_000_000, accept: "application/json" });
+    let list: any;
+    try {
+      list = JSON.parse(new TextDecoder().decode(r.bytes));
+    } catch {
+      throw invalid("住所検索の結果を読めませんでした。時間をおいて試してください");
+    }
+    const places = (Array.isArray(list) ? list : []).map((x: Row) => ({ address: String(x?.properties?.title ?? ""), lng: Number(x?.geometry?.coordinates?.[0]), lat: Number(x?.geometry?.coordinates?.[1]) })).filter((x) => x.address && Number.isFinite(x.lat) && Number.isFinite(x.lng));
+    return { places: places.slice(0, 10), total: places.length, credit: "国土地理院" };
+  },
+});
+
+// ---------------------------------------------------------------- 個人の記録と参加者
+
+op({
+  name: "get_my_notes", title: "自分の記録を読む", scope: "read", shape: { database_id, record_id: z.string().optional().describe("省略すると、記録のあるレコードの一覧"), limit: z.number().int().min(1).max(200).default(50), cursor: z.string().optional() },
+  description: "利用者本人の個人の記録（評価1〜5、体験した日、メモ）を読む。ほかの参加者の記録は見えない。",
+  run: (ctx, i) => myNotes(ctx, i.database_id, i),
+});
+op({
+  name: "write_my_note", title: "自分の記録を書く", scope: "write", role: "viewer",
+  description: "利用者本人の個人の記録を書く。利用者がはっきり頼んだときだけ使い、資料の取り込みでは書かない。渡した項目だけが変わる。共有データではないため、履歴には残らず取り消せない。",
+  shape: { database_id, record_id: z.string(), rating: z.number().int().min(1).max(5).nullable().optional(), dates: z.array(z.string().max(20)).max(200).optional().describe("観た日、行った日など。2008、2008-05、2008-05-02 の形。全体を置き換える"), memo: z.string().max(20_000).optional() },
+  run: (ctx, i) => writeMyNote(ctx, i.database_id, i),
+});
+op({ name: "list_members", title: "参加者", scope: "read", webOnly: true, description: "", shape: { database_id }, run: (ctx, i) => listMembers(ctx, i.database_id) });
+op({ name: "create_invite", title: "招待リンクを作る", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, role: z.enum(["editor", "viewer"]), days: z.number().int().min(1).max(30).default(7) }, run: (ctx, i) => createInvite(ctx, i.database_id, i.role, i.days) });
+op({ name: "revoke_invite", title: "招待を取り消す", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, invite_id: z.string() }, run: (ctx, i) => revokeInvite(ctx, i.database_id, i.invite_id) });
+op({ name: "update_member", title: "役割を変える", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, user_id: z.string(), role: z.enum(["editor", "viewer"]) }, run: (ctx, i) => setMember(ctx, i.database_id, i.user_id, i.role) });
+op({ name: "remove_member", title: "参加者を外す", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, user_id: z.string() }, run: (ctx, i) => setMember(ctx, i.database_id, i.user_id, null) });
+op({ name: "transfer_owner", title: "所有者を引き継ぐ", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, user_id: z.string() }, run: (ctx, i) => transferOwner(ctx, i.database_id, i.user_id) });
+op({ name: "leave_database", title: "参加をやめる", scope: "schema", role: "viewer", webOnly: true, description: "", shape: { database_id }, run: (ctx, i) => setMember(ctx, i.database_id, ctx.user.id, null) });
+op({ name: "purge_items", title: "完全に削除", scope: "destructive", role: "owner", webOnly: true, description: "", shape: { database_id, ids: z.array(z.string()).min(1).max(200) }, run: (ctx, i) => purgeItems(ctx, i.database_id, i.ids) });
+op({ name: "purge_database", title: "データベースを完全に削除", scope: "destructive", role: "owner", webOnly: true, allowDeleted: true, description: "", shape: { database_id, confirm_name: z.string() }, run: (ctx, i) => purgeDatabase(ctx, i.database_id, i.confirm_name) });
+
 // ---------------------------------------------------------------- 取り込みと出典
 
 op({
@@ -222,6 +284,14 @@ op({
 op({
   name: "adopt_citation", title: "出典の値に切り替える", scope: "write", description: "採用しなかった候補の値（get_records の citations で adopted が false のもの）に切り替える。", shape: { ...write, citation_id: z.string() },
   run: (ctx, i) => tx(ctx, i, (r) => `出典の値に切り替え${r.record ? `：「${r.record.title}」` : ""}`, (t) => adoptCitation(t, i.citation_id)),
+});
+op({
+  name: "add_citation", title: "値に出典を付ける", scope: "write", shape: { ...write, record_id: z.string(), field: z.string().describe("title、reading、summary、body、またはフィールドのkeyか名前"), quote: z.string().trim().min(1).max(1000).describe("ページからそのまま写した根拠の文。言い換えない"), source: importInput.source },
+  description: "既に入っている値に、後から根拠を付ける。値は変えない。引用がページに見つからなければ登録しない。値ごと取り込むときは import_with_sources を使う。",
+  async run(ctx, i) {
+    const page = i.source.url ? await fetchPage(ctx, i.source.url) : { text: null, hash: null, error: "URLのない資料" };
+    return tx(ctx, i, (r) => `「${r.record.title}」に出典を追加`, (t) => addCitation(t, i, page));
+  },
 });
 op({
   name: "list_sources", title: "出典一覧", scope: "read", shape: { database_id }, description: "登録した出典と、採用中の値の数。",
@@ -291,13 +361,22 @@ export async function saveImage(ctx: Ctx, databaseId: string, bytes: Uint8Array<
 
 // ---------------------------------------------------------------- 見せ方・履歴・入出力
 
-const viewConfig = z.object({
-  fields: z.array(z.string()).max(30).optional().describe("表示するフィールドやリレーションの key"), filters: z.array(filterInput).max(20).optional(), sort: z.array(sortInput).max(5).optional(),
-  image: z.string().optional().describe("カードに使う image 型フィールドの key"),
-});
+async function checkView(t: Tx, row: Row): Promise<void> {
+  const c = row.config;
+  const warn = (message: string) => t.warnings.push({ kind: "view", message: `ビュー「${row.name}」：${message}` });
+  if (row.kind === "rows" && !c.group_by && !c.items) throw invalid("rows には group_by（見出しごとに1行）か items（1レコードを1行）が必要です");
+  // 条件が正しいかを確かめ、空なら知らせる
+  const { total } = await listRecords(t.db, t.schema, { table: row.table_id, filters: c.filters, sort: c.sort, limit: 1, offset: 0, light: true });
+  if (!total) warn("条件に合うレコードがありません");
+  if (row.kind === "shelf" && !c.size) warn("size を指定すると、件数や数値で背の高さが変わります");
+  if (["shelf", "rows", "tiles"].includes(row.kind) && !t.schema.database.design[`page.${row.table_id}`]?.color) warn("update_design の pages で color を指定すると、色分けできます");
+}
 op({
-  name: "update_views", title: "ビューを変える", scope: "write", description: "閲覧画面での見せ方（table か card）を追加・変更・削除する。データは変わらない。",
-  shape: { ...write, save: z.array(z.object({ id: z.string().optional(), table: z.string().optional(), name: z.string().trim().min(1).max(60).optional(), kind: z.enum(["table", "card"]).optional(), config: viewConfig.optional() })).max(30).optional(), delete_ids: z.array(z.string()).max(30).optional() },
+  name: "update_views", title: "ビューを変える", scope: "write", description: "テーブルの一覧の見せ方を追加・変更・削除する。データは変わらない。config を渡すと丸ごと置き換わる。\n" +
+    "・table 表、card カード、shelf 背表紙の棚（size で高さ）、rows 見出しやレコードごとの行に札を並べる、tiles 札、timeline 年表（group_by で時代、time で時期）。\n" +
+    "・sort と counts にはリレーションも使え、つながりの件数になる。・controls で、読む人が押せる絞り込みと並び順を置ける。\n" +
+    "・色分け、メニュー、トップ、詳細ページは update_design で変える。結果は preview_page で確かめる。",
+  shape: { ...write, save: z.array(z.object({ id: z.string().optional(), table: z.string().optional(), name: z.string().trim().min(1).max(60).optional(), kind: z.enum(VIEW_KINDS).optional(), config: viewConfig.optional() })).max(30).optional(), delete_ids: z.array(z.string()).max(30).optional(), order: z.array(z.string()).max(200).optional().describe("ビューのIDを並べたい順に。各テーブルの先頭が、一覧を開いたときの最初の形になる") },
   run: (ctx, i) => tx(ctx, i, "見せ方を変更", async (t) => {
     const out: Row[] = [];
     for (const v of i.save ?? []) {
@@ -309,10 +388,10 @@ op({
       if (v.name) row.name = v.name;
       if (v.kind) row.kind = v.kind;
       if (v.config) {
-        if (v.config.image && findField(t.schema, table.id, v.config.image)?.type !== "image") throw invalid("image には image 型のフィールドを指定してください");
-        row.config = v.config;
-        await listRecords(t.db, t.schema, { table: table.id, filters: v.config.filters, sort: v.config.sort, limit: 1, offset: 0 }); // 条件が正しいかを確かめる
+        const c = await saver(t.db, t.schema, v.config);
+        row.config = await c.viewItems(table.id, c.viewConfig(table.id, v.config));
       }
+      await checkView(t, row);
       out.push({ id: row.id, name: row.name });
     }
     for (const id of i.delete_ids ?? []) {
@@ -320,8 +399,107 @@ op({
       if (!v) throw notFound(`ビュー ${id}`);
       v.deleted_at = t.at;
     }
+    const ids = i.order ?? [];
+    const at = ids.map((id) => active(t.schema.views as any[]).find((x) => x.id === id) ?? (() => { throw notFound(`ビュー ${id}`); })());
+    const places = at.map((v) => v.position).sort((a, b) => a - b).map((p, k, xs) => (k && p <= xs[k - 1] ? xs[k - 1] + 0.001 * k : p));
+    at.forEach((v, k) => (v.position = places[k]));
     return { views: out };
   }),
+});
+const PARTS = {
+  詳細ページの部品: pageBlock.options.map((o: any) => o.shape.type.value ?? o.shape.type.options).flat(),
+  トップの部品: topBlock.options.map((o: any) => o.shape.type.value),
+  一覧の形: VIEW_KINDS,
+  使い方の例: {
+    監督を脇に出す: { type: "links", title: "監督", path: ["クレジット", "人物"], where: [{ by: "役職", in: ["監督"] }], as: "inline" },
+    登場キャラクターと演じた人: { type: "links", title: "登場キャラクター", path: ["クレジット", "演じたキャラクター"], with: ["人物"], where: [{ by: "役職", in: ["出演"] }], fallback: "役名" },
+    同じシリーズの作品を番号つきの列で: { type: "links", title: "シリーズ", path: ["シリーズ", "シリーズ作品"], group_by: "via", as: "tiles", number: {} },
+    よく共演するキャラクター: { type: "links", title: "よく共演するキャラクター", path: ["登場作品", "登場キャラクター"], show_count: true, sort: { by: "count", dir: "desc" }, limit: 12 },
+    出ている時期の帯: { type: "links", title: "登場時期", path: ["登場作品"], as: "strip", strip_view: "公開順のビュー" },
+  },
+  決まり: "1段のリレーション名は、そのテーブルから見た名前を使う。自由なHTMLやCSSは使えない。配置していない項目は自動で足されるので、消したいものは hidden に入れる。ネタバレ扱いのフィールドはどこに置いても隠れる。",
+};
+op({
+  name: "get_design", title: "見せ方の設定を読む", scope: "read", shape: { database_id },
+  description: "閲覧画面の設定（テーマ、色分け、メニュー、トップ、詳細ページ、ビュー）と、使える部品、項目、つながりを読む。見せ方を変える前に呼ぶ。",
+  async run(ctx, i) {
+    const s = await loadSchema(ctx.env.DB, i.database_id);
+    const { design, problems } = await presentDesign(ctx.env.DB, s);
+    const c = await saver(ctx.env.DB, s, null);
+    const views = active(s.views as any[]);
+    const titles = await titlesOf(ctx.env.DB, i.database_id, views.map((v) => v.config));
+    const tables = active(s.tables as any[]);
+    const shown = views.filter((v) => tables.some((t) => t.id === v.table_id)).map((v) => ({ v, p: presentView(s, v, titles) }));
+    for (const x of shown) problems.push(...x.p.problems.map((p: string) => `ビュー「${x.v.name}」：${p}`));
+    return {
+      design, ...(ctx.via === "web" ? { raw: s.database.design } : {}), ...(problems.length ? { problems } : {}),
+      views: shown.map(({ v, p }) => ({ id: v.id, table: tables.find((t) => t.id === v.table_id).key, name: v.name, kind: v.kind, config: p.config, ...(ctx.via === "web" ? { raw: v.config } : {}) })),
+      available: tables.map((t) => ({ table: t.key, name: t.name, fields: fieldsOf(s, t.id).map((f) => `${f.key}（${f.type}${f.config.spoiler ? "・ネタバレ" : ""}）${f.type === "select" ? `：${(f.config.options ?? []).map((o: Row) => o.name).join("、")}` : ""}`), relations: c.steps(t.id).map((x) => ({ name: stepName(s, x), to: tables.find((y) => y.id === x.table)?.key, fields: fieldsOf(s, x.r.id).map((f) => f.key) })) })),
+      parts: PARTS,
+    };
+  },
+});
+op({
+  name: "update_design", title: "見せ方を変える", scope: "write",
+  description:
+    "閲覧画面のテーマ、色分け、メニュー、トップページ、詳細ページの構成を変える。データは変わらず、revert_changes で見せ方だけを戻せる。\n" +
+    "・先に get_design を読む。渡した部分だけが変わり、pages は渡したテーブルの設定を丸ごと置き換える。\n" +
+    "・一覧の形は update_views で作り、その名前を top や strip_view から指す。\n" +
+    "・dry_run で警告を確かめられる。保存したら preview_page で、代表的なレコードをいくつか見て確かめる。",
+  shape: { ...write, ...designInput },
+  run: (ctx, i) => tx(ctx, i, "見せ方を変更", async (t) => {
+    for (const m of await applyDesign(t.db, t.schema, i)) t.warnings.push({ kind: "design", message: m });
+    // 中身が出ない部品を知らせる
+    const d = t.schema.database.design;
+    const used = new Set((await t.db.prepare("SELECT DISTINCT relation_type_id AS id FROM relations WHERE database_id = ? AND deleted_at IS NULL").bind(t.databaseId).all<Row>()).results.map((r) => r.id));
+    for (const p of i.pages ?? []) {
+      const table = findTable(t.schema, p.table);
+      const page: Row = d[`page.${table.id}`] ?? {};
+      for (const b of [...(page.main ?? []), ...(page.side ?? []), ...(page.bottom ?? [])]) for (const x of b.path ?? []) if (!used.has(x.split(":")[0])) t.warnings.push({ kind: "empty", message: `「${table.name}」の部品「${b.title ?? "links"}」は、つながりがまだ1件もないため表示されません` });
+    }
+    if (i.top) for (const b of (await topPage(t.db, t.schema)).blocks) if (b.items && !b.items.length) t.warnings.push({ kind: "empty", message: `トップの「${b.title ?? b.type}」は、当てはまるものがなく空になります` });
+    return { updated: Object.keys(designInput).filter((k) => (i as Row)[k] !== undefined), url: `${ctx.env.APP_ORIGIN}/d/${i.database_id}` };
+  }),
+});
+const pageShape = {
+  database_id, page: z.enum(["top", "view", "record"]), table: z.string().optional().describe("view のとき"), view: z.string().optional().describe("ビューの名前かID"), record_id: z.string().optional().describe("record のとき"),
+};
+async function pageModel(ctx: Ctx, i: Row): Promise<Row> {
+  const { DB } = ctx.env;
+  const s = await loadSchema(DB, i.database_id);
+  if (i.draft?.design) await applyDesign(DB, s, i.draft.design);
+  if (i.page === "top") return topPage(DB, s);
+  if (i.page === "record") {
+    if (!i.record_id) throw invalid("record_id を指定してください");
+    return recordPage(ctx, s, i.record_id);
+  }
+  const v = i.view && active(s.views as any[]).find((x) => x.id === i.view || x.name === i.view);
+  if (!i.table && !v) throw invalid("table か view を指定してください");
+  const table = findTable(s, i.table ?? v.table_id);
+  let draft: Row | undefined;
+  if (i.draft?.view) {
+    const c = await saver(DB, s, i.draft.view.config);
+    draft = { name: i.draft.view.name || "プレビュー", kind: i.draft.view.kind, config: await c.viewItems(table.id, c.viewConfig(table.id, i.draft.view.config)) };
+    if (draft.kind === "rows" && !draft.config.group_by && !draft.config.items) throw invalid("「行」には、見出しで分ける項目か、並べるつながりが必要です");
+  }
+  return viewPage(DB, s, table.id, i, draft);
+}
+op({
+  name: "preview_page", title: "画面の中身を確かめる", scope: "read", shape: pageShape,
+  description: "閲覧画面に何がどの順で並ぶかを、件数と先頭の数件つきの文章で返す。update_design や update_views の結果を確かめるときに使う。空のため出ない部品も分かる。",
+  async run(ctx, i) {
+    const m = await pageModel(ctx, i);
+    const base = `${ctx.env.APP_ORIGIN}/d/${i.database_id}`;
+    return { text: pageText(m), url: m.page === "top" ? base : m.page === "record" ? `${base}/r/${m.record.id}` : `${base}/t/${encodeURIComponent(m.table.key)}?v=${m.view.id}` };
+  },
+});
+op({
+  name: "load_page", title: "画面の読み込み", scope: "read", webOnly: true, description: "",
+  shape: {
+    ...pageShape, query: z.string().max(200).optional(), choose: z.record(z.string(), z.string()).optional(), order: z.number().int().min(0).optional(), sort: z.array(sortInput).max(3).optional(), cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional(),
+    draft: z.object({ design: z.object(designInput).optional(), view: z.object({ name: z.string().optional(), kind: z.enum(VIEW_KINDS), config: viewConfig }).optional() }).optional(),
+  },
+  run: pageModel,
 });
 op({
   name: "list_changes", title: "変更履歴", scope: "read", description: "変更セットの一覧。change_set_id を渡すと、その中身（変更前と変更後）を返す。",
@@ -345,7 +523,7 @@ op({
     return tx(ctx, i, `取り消し：${results.length === 1 ? results[0].summary : `${results.length}件の取り込み`}${partial ? "（一部）" : ""}`, async (t) => {
       const r = await revertChanges(t, results.map((x) => x.id), partial ? { ids: i.target_ids, keys: i.fields } : undefined);
       // 定義や削除の取り消しは、同じことを直接行うのと同じ権限を求める
-      const kinds = t.diff().filter((d) => ["table", "field", "relation_type", "database"].includes(d.type));
+      const kinds = t.diff().filter((d) => ["table", "field", "relation_type"].includes(d.type) || (d.type === "database" && Object.keys(d.after).some((k) => k !== "theme" && !k.startsWith("design."))));
       if (kinds.length && !ctx.scopes.has("schema")) throw new AppError("forbidden", "定義の変更を取り消すには「schema」の権限が必要です");
       return r;
     }, partial ? undefined : results.map((x) => x.id));
@@ -354,7 +532,7 @@ op({
 op({
   name: "export_database", title: "書き出す", scope: "read", shape: { database_id }, description: "定義、データ、出典、ビューをJSONで書き出す。画像を含むZIPは画面から書き出せる。",
   async run(ctx, i) {
-    const data = await exportData(ctx.env.DB, i.database_id);
+    const data = await exportData(ctx.env.DB, i.database_id, ctx.user.id);
     if (ctx.via === "mcp" && JSON.stringify(data).length > 800_000) throw new AppError("too_large", `大きすぎてMCPでは返せません。画面から書き出してください：${ctx.env.APP_ORIGIN}/d/${i.database_id}/edit/settings`);
     return data;
   },
