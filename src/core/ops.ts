@@ -426,6 +426,7 @@ const PARTS = {
     同じシリーズの作品を番号つきの列で: { type: "links", title: "シリーズ", path: ["シリーズ", "シリーズ作品"], group_by: "via", as: "tiles", number: {} },
     よく共演するキャラクター: { type: "links", title: "よく共演するキャラクター", path: ["登場作品", "登場キャラクター"], show_count: true, sort: { by: "count", dir: "desc" }, limit: 12 },
     出ている時期の帯: { type: "links", title: "登場時期", path: ["登場作品"], as: "strip", strip_view: "公開順のビュー" },
+    ツアーの公演ごとのセットリストを比べる: { type: "links", title: "セットリストの変化", path: ["公演", "演奏曲"], as: "compare", sort: { by: "via:開催日" } },
   },
   決まり: "1段のリレーション名は、そのテーブルから見た名前を使う。自由なHTMLやCSSは使えない。配置していない項目は自動で足されるので、消したいものは hidden に入れる。ネタバレ扱いのフィールドはどこに置いても隠れる。",
 };

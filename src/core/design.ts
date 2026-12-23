@@ -19,14 +19,14 @@ const title = z.string().max(60).optional();
 const cond = z.object({ by: ref.describe("フィールドかリレーション"), in: z.array(z.string().max(300)).min(1).max(30).describe("選択肢の名前、相手のレコード名、または値") });
 const path = z.array(ref).min(1).max(2).describe('つながりのたどり方。["シリーズ"] は1段。["クレジット","人物"] は中間のクレジットを飛ばして、その先の人物を並べる');
 
-export const LINK_STYLES = ["list", "cards", "tiles", "inline", "strip"] as const;
+export const LINK_STYLES = ["list", "cards", "tiles", "inline", "strip", "compare"] as const;
 const linksBlock = z.object({
   type: z.literal("links"), title, path,
   with: z.array(ref).max(8).optional().describe("相手の横に添える項目。つながりの項目、中間のレコードの項目とつながり、相手の項目から探す。迷うときは via: か target: を前に付ける。省略すると、つながりが持つ項目を出す"),
   where: z.array(cond).max(5).optional().describe('絞り込み。例 [{"by":"役職","in":["監督"]}]'),
   fallback: ref.optional().describe("2段目の相手がないときに代わりに出す、中間レコードのフィールド（役名など）"),
   group_by: ref.optional().describe("見出しで分ける項目。via なら中間のレコードごとに分ける（シリーズごとの作品の列など）"),
-  as: z.enum(LINK_STYLES).optional().describe("list 一覧、cards カード、tiles 小さな札、inline 項目名と並べる1行（脇の列向き）、strip 分布の帯"),
+  as: z.enum(LINK_STYLES).optional().describe("list 一覧、cards カード、tiles 小さな札、inline 項目名と並べる1行（脇の列向き）、strip 分布の帯、compare 比較の表（2段のたどり方で、中間を列、その先を行にし、前の列からの増減と順番の変化を示す。ツアーの公演ごとのセットリストなど。sort で列の順を決める）"),
   strip_view: ref.optional().describe("strip のとき、全体の並びに使うビュー"),
   number: z.object({ by: ref.optional(), in: z.array(z.string()).max(30).optional() }).optional().describe("tiles に番号を付ける。by と in を指定すると、当てはまるものだけに付ける"),
   sort: z.object({ by: ref.describe("count（つながりの多い順）、title、または相手の項目"), dir: z.enum(["asc", "desc"]).default("asc") }).optional(),
@@ -262,6 +262,7 @@ export class Converter {
         if (b.number) o.number = await this.cond(scope, b.number, "番号");
         if (b.strip_view) o.strip_view = this.view(b.strip_view, steps.at(-1)!.table);
         if (b.as === "strip" && !o.strip_view) { this.miss("strip_view に使うビュー", []); return; }
+        if (b.as === "compare" && steps.length !== 2) { this.miss("compare で比べられる2段のたどり方", []); return; }
         return JSON.parse(JSON.stringify(o));
       }
       default: return b;
