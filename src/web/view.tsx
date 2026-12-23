@@ -25,7 +25,7 @@ export function Search({ q }: { q: string }) {
   return (
     <main className="read">
       <h1>検索</h1>
-      <form onSubmit={(e) => (e.preventDefault(), navigate(`${db.base}/search?q=${encodeURIComponent(text)}`))}><input type="search" autoFocus value={text} onChange={(e) => set(e.target.value)} aria-label="検索" /></form>
+      <form className="find-form" onSubmit={(e) => (e.preventDefault(), navigate(`${db.base}/search?q=${encodeURIComponent(text)}`))}><input type="search" autoFocus={!q} value={text} onChange={(e) => set(e.target.value)} aria-label="検索" /></form>
       {q && <Pager deps={[db.id, q]} load={(cursor) => op("search_records", { database_id: db.id, query: q, cursor })} render={(rs) => <ul className="results">{rs.map((r) => <li key={r.id}><A href={`${db.base}/r/${r.id}`}>{r.title}</A> <span className="chip">{tableOf(db.schema, r.table)?.name}</span><p>{r.summary}</p></li>)}</ul>} />}
     </main>
   );

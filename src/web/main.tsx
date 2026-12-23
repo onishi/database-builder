@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import { DesignPage } from "./design";
 import { EditRecord, EditTable } from "./edit";
-import { A, call, DbCtx, navigate, op, State, Toasts, useAct, useLoad, usePath, useToast, when, type Row } from "./lib";
+import { A, call, DbCtx, navigate, op, Slide, State, Toasts, useAct, useLoad, usePath, useToast, when, type Row } from "./lib";
 import { HistoryPage, Members, ReviewPage, SchemaPage, SettingsPage, SourcesPage, TrashPage, ViewsPage } from "./manage";
 import { NotesPage } from "./note";
 import { menuHref, TableView } from "./page";
@@ -85,10 +85,10 @@ function Database({ id, at, rest, url }: { id: string; at: string; rest: string[
   return (
     <DbCtx.Provider value={ctx}>
       <header className="top"><A href="/" aria-label="データベース一覧">☰</A><A className="name" href={edit ? `${base}/edit` : base}>{theme.icon} {ctx.schema.database.name}</A>
-        <A className="find" href={`${base}/search`}>検索</A>{canEdit ? <span className="mode"><A href={edit ? other : url.pathname} aria-current={edit ? undefined : "page"}>見る</A><A href={edit ? url.pathname : other} aria-current={edit ? "page" : undefined}>編集</A></span> : <><A className="find" href={`${base}/notes`}>自分の記録</A><A className="find" href={`${base}/members`}>参加者</A></>}</header>
-      {!edit && ctx.schema.menu.length > 0 && <nav className="menu" aria-label="メニュー">{ctx.schema.menu.map((m: Row, i: number) => <A key={i} href={menuHref(base, m)} aria-current={(m.record ? a === "r" && b === m.record : a === "t" && b === m.table && (m.view ? q.get("v") === m.view : !ctx.schema.menu.some((x: Row) => x.view && x.view === q.get("v")))) ? "page" : undefined}>{m.label}</A>)}</nav>}
-      {edit && canEdit ? <div className="editor"><nav className="side">{ctx.schema.tables.map((t: Row) => <A key={t.id} href={`${base}/edit/t/${encodeURIComponent(t.key)}`} aria-current={(b === "t" || b === "new") && rest[2] === t.key ? "page" : undefined}>{t.name}<small>{t.record_count}</small></A>)}<hr />
-        {[["schema", "構造"], ["design", "見せ方"], ["views", "一覧の形"], ["review", "要確認"], ["sources", "出典"], ["history", "履歴"], ["trash", "ごみ箱"], ["settings", "設定"]].map(([k, n]) => <A key={k} href={`${base}/edit/${k}`} aria-current={b === k ? "page" : undefined}>{n}</A>)}</nav><main>{page}</main></div> : page}
+        <A className="find" href={`${base}/search`} aria-label="検索"><svg viewBox="0 0 24 24" aria-hidden><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg><span>検索</span></A>{canEdit ? <span className="mode"><A href={edit ? other : url.pathname} aria-current={edit ? undefined : "page"}>見る</A><A href={edit ? url.pathname : other} aria-current={edit ? "page" : undefined}>編集</A></span> : <><A className="find wide-only" href={`${base}/notes`}>自分の記録</A><A className="find wide-only" href={`${base}/members`}>参加者</A></>}</header>
+      {!edit && (ctx.schema.menu.length > 0 || !canEdit) && <Slide as="nav" className={ctx.schema.menu.length ? "menu" : "menu narrow-only"} aria-label="メニュー">{ctx.schema.menu.map((m: Row, i: number) => <A key={i} href={menuHref(base, m)} aria-current={(m.record ? a === "r" && b === m.record : a === "t" && b === m.table && (m.view ? q.get("v") === m.view : !ctx.schema.menu.some((x: Row) => x.view && x.view === q.get("v")))) ? "page" : undefined}>{m.label}</A>)}{!canEdit && <><A className="narrow-only" href={`${base}/notes`} aria-current={a === "notes" ? "page" : undefined}>自分の記録</A><A className="narrow-only" href={`${base}/members`} aria-current={a === "members" ? "page" : undefined}>参加者</A></>}</Slide>}
+      {edit && canEdit ? <div className="editor"><Slide as="nav" className="side" aria-label="編集メニュー">{ctx.schema.tables.map((t: Row) => <A key={t.id} href={`${base}/edit/t/${encodeURIComponent(t.key)}`} aria-current={(b === "t" || b === "new") && rest[2] === t.key ? "page" : undefined}>{t.name}<small>{t.record_count}</small></A>)}<hr />
+        {[["schema", "構造"], ["design", "見せ方"], ["views", "一覧の形"], ["review", "要確認"], ["sources", "出典"], ["history", "履歴"], ["trash", "ごみ箱"], ["settings", "設定"]].map(([k, n]) => <A key={k} href={`${base}/edit/${k}`} aria-current={b === k ? "page" : undefined}>{n}</A>)}</Slide><main>{page}</main></div> : page}
     </DbCtx.Provider>
   );
 }

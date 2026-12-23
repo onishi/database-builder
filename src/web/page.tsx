@@ -1,6 +1,6 @@
 /** サーバーが組み立てたページ（src/core/page.ts）を描く */
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { A, fileUrl, imageRef, Img, navigate, op, Spoiler, State, tableOf, useDb, useLoad, Value, when, type Row } from "./lib";
+import { A, fileUrl, imageRef, Img, navigate, op, Slide, Spoiler, State, tableOf, useDb, useLoad, Value, when, type Row } from "./lib";
 import { MapView } from "./map";
 import { NoteBlock } from "./note";
 import { Prose, Sources } from "./view";
@@ -137,8 +137,8 @@ export function ViewBody({ m, items, sort, onSort }: { m: Row; items: Row[]; sor
       <ol className="time">{g.items.map((x) => <li key={x.id} style={paint(x.color)}><span className="t">{x.time && <Cell c={x.time} />}</span><div><A href={href(db.base, x)}>{x.title}</A>{x.summary && <p>{x.summary}</p>}{x.cells.filter(Boolean).map((c: Row, j: number) => <span key={j} className="lv"><Cell c={c} label={!c.items} /></span>)}</div></li>)}</ol></section>)}</>;
     default: {
       const head = (c: Row) => !c.sortable || !onSort ? c.label : <button className="sort" onClick={() => onSort(c.key)}>{c.label}{sort?.field === c.key ? (sort!.dir === "asc" ? " ▲" : " ▼") : ""}</button>;
-      return <div className="scroll"><table><thead><tr><th>{head({ key: "title", label: "名前", sortable: true })}</th>{m.counts.map((c: string) => <th key={c}>{c}</th>)}{m.columns.map((c: Row) => <th key={c.key}>{head(c)}</th>)}</tr></thead>
-        <tbody>{groupsOf(items).flatMap((g) => [m.grouped && <tr key={`g${g.label}`} className="gr"><th colSpan={1 + m.counts.length + m.columns.length}>{g.label}</th></tr>, ...g.items.map((x) => <tr key={x.id}><th scope="row" className={x.color ? "has" : undefined} style={paint(x.color)}><A href={href(db.base, x)}>{x.title}</A></th>{(x.counts ?? []).map((n: number, i: number) => <td key={`n${i}`} className="bar-cell"><span style={{ width: `${(n / max(i)) * 6}rem` }} />{n}</td>)}{x.cells.map((c: Row | null, i: number) => <td key={i}>{c && <Cell c={c.field?.type === "markdown" ? { ...c, v: String(c.v).slice(0, 80) } : c} />}</td>)}</tr>)])}</tbody></table></div>;
+      return <div className="scroll"><table className={m.controls?.sorts?.length ? "fold sorts" : "fold"}><thead><tr><th>{head({ key: "title", label: "名前", sortable: true })}</th>{m.counts.map((c: string) => <th key={c}>{c}</th>)}{m.columns.map((c: Row) => <th key={c.key}>{head(c)}</th>)}</tr></thead>
+        <tbody>{groupsOf(items).flatMap((g) => [m.grouped && <tr key={`g${g.label}`} className="gr"><th colSpan={1 + m.counts.length + m.columns.length}>{g.label}</th></tr>, ...g.items.map((x) => <tr key={x.id}><th scope="row" className={x.color ? "has" : undefined} style={paint(x.color)}><A href={href(db.base, x)}>{x.title}</A></th>{(x.counts ?? []).map((n: number, i: number) => <td key={`n${i}`} className="bar-cell" data-label={m.counts[i]}><span style={{ width: `${(n / max(i)) * 6}rem` }} />{n}</td>)}{x.cells.map((c: Row | null, i: number) => <td key={i} data-label={m.columns[i].label}>{c && <Cell c={c.field?.type === "markdown" ? { ...c, v: String(c.v).slice(0, 80) } : c} />}</td>)}</tr>)])}</tbody></table></div>;
     }
   }
 }
@@ -170,11 +170,11 @@ export function TableView({ tableKey, url }: { tableKey: string; url: URL }) {
       <h1>{t.name}</h1>
       {t.description && <p className="lead">{t.description}</p>}
       <div className="bar">
-        <div className="tabs">
+        <Slide className="tabs">
           {m?.views?.map((x: Row) => <A key={x.id} href={`${base}?v=${x.id}`} aria-current={x.id === m.view.id ? "page" : undefined}>{x.name}</A>)}
           <A href={`${base}?v=table`} aria-current={m?.view?.id === "table" ? "page" : undefined}>表</A>
           <A href={`${base}?v=card`} aria-current={m?.view?.id === "card" ? "page" : undefined}>カード</A>
-        </div>
+        </Slide>
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`${t.name}から探す`} aria-label={`${t.name}から探す`} />
       </div>
       <State s={s}>{m?.view && <>
@@ -191,9 +191,9 @@ function Controls({ m, set, order, setOrder }: { m: Row; set: (k: string, v: str
   if (!m.controls.filters.length && !m.controls.sorts.length && !extra.length) return null;
   return (
     <div className="controls">
-      {m.controls.filters.map((f: Row) => <div key={f.key} role="group" aria-label={f.label}><small>{f.label}</small><button aria-pressed={!on(f.key)} onClick={() => set(f.key, null)}>すべて</button>{f.options.map((o: Row) => <button key={o.value} aria-pressed={on(f.key) === o.value} onClick={() => set(f.key, on(f.key) === o.value ? null : o.value)}>{o.color && <i className="dot" style={paint(o.color)} />}{o.name}</button>)}</div>)}
+      {m.controls.filters.map((f: Row) => <Slide key={f.key} role="group" aria-label={f.label}><small>{f.label}</small><button aria-pressed={!on(f.key)} onClick={() => set(f.key, null)}>すべて</button>{f.options.map((o: Row) => <button key={o.value} aria-pressed={on(f.key) === o.value} onClick={() => set(f.key, on(f.key) === o.value ? null : o.value)}>{o.color && <i className="dot" style={paint(o.color)} />}{o.name}</button>)}</Slide>)}
       {extra.map((a: Row) => <div key={a.key}><small>{a.label}</small><button aria-pressed onClick={() => set(a.key, null)}>{a.name}　×</button></div>)}
-      {m.controls.sorts.length > 0 && <div role="group" aria-label="並び順"><small>並び順</small>{m.controls.sorts.map((l: string, i: number) => <button key={l} aria-pressed={order === String(i) || (order === null && i === 0)} onClick={() => setOrder(i ? String(i) : null)}>{l}</button>)}</div>}
+      {m.controls.sorts.length > 0 && <Slide role="group" aria-label="並び順"><small>並び順</small>{m.controls.sorts.map((l: string, i: number) => <button key={l} aria-pressed={order === String(i) || (order === null && i === 0)} onClick={() => setOrder(i ? String(i) : null)}>{l}</button>)}</Slide>}
     </div>
   );
 }

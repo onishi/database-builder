@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type HTMLAttributes, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 export type Row = Record<string, any>;
@@ -51,6 +51,21 @@ export function useUnsaved(dirty: boolean) {
   }, [dirty]);
 }
 export const clearUnsaved = () => (blocker = null);
+/** 狭い画面では1行で横に送れる並び。選ばれているものが隠れていたら、見える位置まで送る */
+export function Slide({ as: Tag = "div", ...p }: HTMLAttributes<HTMLElement> & { as?: "div" | "nav" }) {
+  const ref = useRef<HTMLElement>(null);
+  const last = useRef<Element | null>(null);
+  useEffect(() => {
+    const box = ref.current, on = box?.querySelector("[aria-current=page], [aria-pressed=true]") ?? null;
+    if (!box || on === last.current) return;
+    last.current = on;
+    if (!on || box.scrollWidth <= box.clientWidth) return;
+    const [a, b] = [on.getBoundingClientRect(), box.getBoundingClientRect()];
+    if (a.left < b.left || a.right > b.right) box.scrollLeft += a.left - b.left - (b.width - a.width) / 2;
+  });
+  return <Tag {...p} ref={ref as RefObject<HTMLDivElement>} className={`slide ${p.className ?? ""}`} />;
+}
+
 export function A({ href, ...p }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
   return (
     <a

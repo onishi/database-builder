@@ -1,6 +1,6 @@
 /** 見せ方の編集。左で部品を並べ、右で実際の画面を確かめてから保存する */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { A, op, relationsFor, tableOf, useAct, useDb, useLoad, useUnsaved, State, type Row } from "./lib";
+import { A, op, relationsFor, tableOf, useAct, useDb, useLoad, useUnsaved, Slide, State, type Row } from "./lib";
 import { RecordPage, TopPage, ViewBody } from "./page";
 
 type Opt = [string, string];
@@ -144,7 +144,7 @@ function DesignForm({ raw, tab }: { raw: Row; tab: string }) {
   return (
     <div>
       <div className="bar"><h1>見せ方</h1><button className="primary" disabled={busy || !dirty} onClick={save}>{busy ? "保存中…" : "保存"}</button></div>
-      <nav className="tabs"><A href={base} aria-current={tab === "theme" ? "page" : undefined}>色と書体</A><A href={`${base}/top`} aria-current={tab === "top" ? "page" : undefined}>トップとメニュー</A><A href={`${db.base}/edit/views`}>一覧（ビュー）</A>{schema.tables.map((x: Row) => <A key={x.id} href={`${base}/${encodeURIComponent(x.key)}`} aria-current={t?.id === x.id ? "page" : undefined}>{x.name}のページ</A>)}</nav>
+      <Slide as="nav" className="tabs"><A href={base} aria-current={tab === "theme" ? "page" : undefined}>色と書体</A><A href={`${base}/top`} aria-current={tab === "top" ? "page" : undefined}>トップとメニュー</A><A href={`${db.base}/edit/views`}>一覧（ビュー）</A>{schema.tables.map((x: Row) => <A key={x.id} href={`${base}/${encodeURIComponent(x.key)}`} aria-current={t?.id === x.id ? "page" : undefined}>{x.name}のページ</A>)}</Slide>
       <p className="hint">見せ方だけが変わり、データは変わりません。接続したAIに「作品のページの右側に監督を出して」のように頼んでも、同じ設定を変えられます。</p>
       <div className="design"><div>
         {tab === "theme" && <><section className="panel"><h2>全体</h2>{color("主な色", "accent", "#31506b")}{color("地の色", "paper", "#fbfbf9")}{color("見出しの色", "heading", "#22262a")}
