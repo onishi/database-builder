@@ -152,7 +152,7 @@ md.renderer.rules.image = (tokens, i) => {
 export function renderMarkdown(
   source: string,
   dict: Dictionary,
-  opts: { field: string; pins?: Pin[]; selfId?: string; href?: (id: string) => string },
+  opts: { field: string; pins?: Pin[]; selfId?: string; href?: (id: string) => string; /** リンクだけを調べ、HTMLは作らない */ hitsOnly?: boolean },
 ): RenderResult {
   const env = {};
   const tokens = md.parse(source, env);
@@ -219,7 +219,7 @@ export function renderMarkdown(
     }
     t.children = next;
   });
-  return { html: md.renderer.render(tokens, md.options, env), hits };
+  return { html: opts.hitsOnly ? "" : md.renderer.render(tokens, md.options, env), hits };
 }
 
 function textToken(like: Token, content: string): Token {
