@@ -1,11 +1,11 @@
-import { notFound, type Row } from "./base";
+import { requireRole, notFound, type Row } from "./base";
 import { TYPES } from "./fieldtypes";
 import { fixTitles } from "./titles";
 import { checkRelations, checkUnique } from "./records";
 import { flatten, getPath, same, setPath, type EntityType, type Schema, type Tx } from "./tx";
 
 const LABELS: Record<string, string> = {
-  title: "タイトル", reading: "ふりがな", summary: "短い説明", body: "本文", aliases: "別名", pins: "リンクの行き先", autolink: "自動リンク", deleted_at: "削除", merged_into: "統合先",
+  slug: "URLの名前", title: "タイトル", reading: "ふりがな", summary: "短い説明", body: "本文", aliases: "別名", pins: "リンクの行き先", autolink: "自動リンク", deleted_at: "削除", merged_into: "統合先",
   name: "名前", description: "説明", key: "key", type: "型", config: "設定", required: "必須", position: "並び順", title_template: "タイトルの自動生成", theme: "テーマ", settings: "設定", "design.menu": "メニュー", "design.top": "トップの構成",
   from_id: "起点", to_id: "相手", kind: "種類", inverse_name: "逆からの名前", to_single: "相手は1件まで", from_single: "起点は1件まで", ordered: "順序つき", allow_duplicates: "重複を許可",
 };
@@ -143,7 +143,8 @@ export async function revertChanges(tx: Tx, sets: string[], only?: { ids?: strin
         if (!same(cur, before[k])) kept.push({ id: row.id, name, field: labelOf(tx.schema, k), reason: "後から変更されたため、今の値を残しました" });
         continue;
       }
-      setPath(row, k, k === "aliases" || k === "pins" ? (before[k] ?? []) : before[k]);
+      if (type === "database" && k === "slug") await requireRole(tx.ctx, row.id, "owner");
+      setPath(row, k, k === "aliases" || k === "pins" ? (before[k] ?? []) : (before[k] ?? null));
       const o = `origins.${k.replace(/^props\./, "")}`;
       if (o in after || o in before) setPath(row, o, before[o] ?? null);
       reverted++;

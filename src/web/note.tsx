@@ -24,7 +24,7 @@ export function NoteBlock({ recordId }: { recordId: string }) {
         <label className="stack">体験した日（観た日、行った日。複数は、で区切る）<div className="rowline"><input value={d.dates} placeholder="2026-12-23" onChange={(e) => setD({ ...d, dates: e.target.value })} /><button type="button" onClick={() => setD({ ...d, dates: [d.dates, today()].filter(Boolean).join("、") })}>今日</button></div></label>
         <label className="stack">メモ<textarea rows={4} value={d.memo} onChange={(e) => setD({ ...d, memo: e.target.value })} /></label>
         <footer><button type="button" onClick={() => setD(null)}>やめる</button><button className="primary" disabled={busy}>保存</button></footer></form>
-      : <>{n && <NoteView n={n} />}<p className="acts"><button onClick={() => setD({ rating: n?.rating ?? null, dates: (n?.dates ?? []).join("、"), memo: n?.memo ?? "" })}>{n ? "直す" : "記録する"}</button><A href={`/d/${db.id}/notes`}>一覧</A></p></>}
+      : <>{n && <NoteView n={n} />}<p className="acts"><button onClick={() => setD({ rating: n?.rating ?? null, dates: (n?.dates ?? []).join("、"), memo: n?.memo ?? "" })}>{n ? "直す" : "記録する"}</button><A href={`${db.base}/notes`}>一覧</A></p></>}
       {s.data.merged?.map((m: Row, i: number) => <div key={i}><h3>統合した「{m.title}」の記録</h3><NoteView n={m} /></div>)}
     </section>
   );
@@ -37,7 +37,7 @@ export function NotesPage() {
   const next = (more.at(-1) ?? s.data)?.next_cursor;
   return (
     <main className="read"><h1>自分の記録</h1><p className="lead">評価、体験した日、メモ。自分だけに見え、書き出しにも自分の分だけが入ります。</p>
-      <State s={s}>{!all.length ? <p className="empty">まだ記録がありません。各ページの「自分の記録」から付けられます。</p> : <><p className="count">{s.data?.total}件</p><ul className="mynotes">{all.map((n) => <li key={n.record.id}><A href={`/d/${db.id}/r/${n.record.id}`}>{n.record.title}</A> <small>{n.record.table}</small><NoteView n={n} /></li>)}</ul>
+      <State s={s}>{!all.length ? <p className="empty">まだ記録がありません。各ページの「自分の記録」から付けられます。</p> : <><p className="count">{s.data?.total}件</p><ul className="mynotes">{all.map((n) => <li key={n.record.id}><A href={`${db.base}/r/${n.record.id}`}>{n.record.title}</A> <small>{n.record.table}</small><NoteView n={n} /></li>)}</ul>
         {next && <button className="more" onClick={async () => { const r = await op("get_my_notes", { database_id: db.id, cursor: next }); setMore((x) => [...x, r]); }}>さらに表示</button>}</>}</State></main>
   );
 }

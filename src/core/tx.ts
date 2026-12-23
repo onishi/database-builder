@@ -5,7 +5,7 @@ import { normalize } from "../shared/text";
 export type EntityType = "database" | "table" | "field" | "relation_type" | "record" | "relation" | "view";
 
 const ENTITIES: Record<EntityType, { table: string; cols: string[]; json: string[] }> = {
-  database: { table: "databases", cols: ["name", "description", "theme", "settings", "design", "deleted_at", "created_at"], json: ["theme", "settings", "design"] },
+  database: { table: "databases", cols: ["name", "slug", "description", "theme", "settings", "design", "deleted_at", "created_at"], json: ["theme", "settings", "design"] },
   table: { table: "tables", cols: ["database_id", "key", "name", "description", "title_template", "autolink", "position", "deleted_at"], json: [] },
   field: { table: "fields", cols: ["database_id", "table_id", "relation_type_id", "key", "name", "description", "type", "required", "config", "position", "deleted_at"], json: ["config"] },
   relation_type: {
@@ -276,6 +276,7 @@ export async function runTx<T extends Row>(
       await DB.batch([guard, ...stmts]);
       return { ...result, ...warnings, change_set_id: tx.changeSetId };
     } catch (e) {
+      if (/databases\.slug/.test(String(e))) throw new AppError("conflict", "そのURLの名前は、すでに使われています。別の名前にしてください");
       if (!/databases\.revision|change_sets\.(user_id|idempotency_key)/.test(String(e))) throw e;
       await new Promise((r) => setTimeout(r, 20 + Math.random() * 60 * (attempt + 1)));
     }

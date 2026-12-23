@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AppError, invalid, newId, notFound, now, requireRole, type Ctx, type Role, type Row, type Scope } from "./base";
+import { AppError, invalid, newId, notFound, now, requireRole, type Ctx, type Role, type Row, type Scope, databaseId, dbPath, dbUrl, SLUG } from "./base";
 import { applyDesign, designInput, menuOf, pageBlock, presentDesign, presentView, saver, stepName, titlesOf, topBlock, VIEW_KINDS, viewConfig } from "./design";
 import { fetchPage, imageType, safeFetch } from "./fetch";
 import { createInvite, listMembers, revokeInvite, setMember, transferOwner } from "./members";
@@ -36,6 +36,7 @@ function op<S extends z.ZodRawShape>(o: { name: string; title: string; descripti
       if (!ctx.scopes.has(o.scope)) throw new AppError("forbidden", `この接続には「${o.scope}」の権限がありません`);
       const p = z.object(o.shape).safeParse(input ?? {});
       if (!p.success) throw invalid("入力が正しくありません", p.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
+      if ("database_id" in o.shape) (p.data as Row).database_id = await databaseId(ctx.env.DB, (p.data as Row).database_id);
       const id = (p.data as Row).database_id;
       if ("database_id" in o.shape) await requireRole(ctx, id, o.role ?? (o.scope === "read" ? "viewer" : "editor"), { allowDeleted: o.allowDeleted });
       return o.run(ctx, p.data as any);
@@ -43,7 +44,7 @@ function op<S extends z.ZodRawShape>(o: { name: string; title: string; descripti
   });
 }
 
-const database_id = z.string().describe("list_databases で得たID");
+const database_id = z.string().describe("list_databases で得たID。URLの /d/ の後ろの名前でもよい");
 const write = {
   database_id,
   summary: z.string().max(300).optional().describe("何をしたかの短い説明。履歴に残る"),
@@ -64,7 +65,7 @@ op({
   description: "利用できるデータベースの一覧。最初に呼ぶ。",
   async run(ctx) {
     const { results } = await ctx.env.DB.prepare(
-      `SELECT d.id, d.name, d.description, d.theme, d.deleted_at, m.role, (SELECT count(*) FROM records r WHERE r.database_id = d.id AND r.deleted_at IS NULL) AS record_count
+      `SELECT d.id, d.slug, d.name, d.description, d.theme, d.deleted_at, m.role, (SELECT count(*) FROM records r WHERE r.database_id = d.id AND r.deleted_at IS NULL) AS record_count
        FROM databases d JOIN members m ON m.database_id = d.id WHERE m.user_id = ? ORDER BY d.created_at`,
     ).bind(ctx.user.id).all<Row>();
     const all = results.map((r) => ({ ...r, theme: JSON.parse(r.theme) }) as Row);
@@ -87,14 +88,20 @@ op({
   },
 });
 op({
-  name: "update_database", title: "データベースの設定", scope: "schema", description: "名前、説明、見た目のテーマを変える。",
-  shape: { ...write, name: z.string().trim().min(1).max(100).optional(), description: z.string().max(1000).optional(), theme: designInput.theme },
+  name: "update_database", title: "データベースの設定", scope: "schema", description: "名前、説明、URL、見た目のテーマを変える。",
+  shape: { ...write, name: z.string().trim().min(1).max(100).optional(), description: z.string().max(1000).optional(), theme: designInput.theme,
+    slug: z.string().trim().toLowerCase().regex(SLUG, "半角の英小文字、数字、ハイフンで2〜40文字にしてください。両端にハイフンは使えません").nullable().optional().describe("URLの名前。lisa なら /d/lisa で開ける。所有者だけが変えられる。null でIDのURLに戻す") },
   run: (ctx, i) => tx(ctx, i, "データベースの設定を変更", async (t) => {
     const d = t.schema.database;
     if (i.name) d.name = i.name;
+    if (i.slug !== undefined && i.slug !== d.slug) {
+      await requireRole(ctx, i.database_id, "owner");
+      if (i.slug && (await t.db.prepare("SELECT 1 FROM databases WHERE slug = ?").bind(i.slug).first())) throw new AppError("conflict", "そのURLの名前は、すでに使われています。別の名前にしてください");
+      d.slug = i.slug;
+    }
     if (i.description !== undefined) d.description = i.description;
     if (i.theme) await applyDesign(t.db, t.schema, { theme: i.theme });
-    return { database: { id: d.id, name: d.name, description: d.description, theme: d.theme } };
+    return { url: `${ctx.env.APP_ORIGIN}${dbPath(d)}`, database: { id: d.id, slug: d.slug, name: d.name, description: d.description, theme: d.theme } };
   }),
 });
 op({
@@ -458,7 +465,7 @@ op({
       for (const b of [...(page.main ?? []), ...(page.side ?? []), ...(page.bottom ?? [])]) for (const x of b.path ?? []) if (!used.has(x.split(":")[0])) t.warnings.push({ kind: "empty", message: `「${table.name}」の部品「${b.title ?? "links"}」は、つながりがまだ1件もないため表示されません` });
     }
     if (i.top) for (const b of (await topPage(t.db, t.schema)).blocks) if (b.items && !b.items.length) t.warnings.push({ kind: "empty", message: `トップの「${b.title ?? b.type}」は、当てはまるものがなく空になります` });
-    return { updated: Object.keys(designInput).filter((k) => (i as Row)[k] !== undefined), url: `${ctx.env.APP_ORIGIN}/d/${i.database_id}` };
+    return { updated: Object.keys(designInput).filter((k) => (i as Row)[k] !== undefined), url: await dbUrl(ctx, i.database_id) };
   }),
 });
 const pageShape = {
@@ -489,7 +496,7 @@ op({
   description: "閲覧画面に何がどの順で並ぶかを、件数と先頭の数件つきの文章で返す。update_design や update_views の結果を確かめるときに使う。空のため出ない部品も分かる。",
   async run(ctx, i) {
     const m = await pageModel(ctx, i);
-    const base = `${ctx.env.APP_ORIGIN}/d/${i.database_id}`;
+    const base = await dbUrl(ctx, i.database_id);
     return { text: pageText(m), url: m.page === "top" ? base : m.page === "record" ? `${base}/r/${m.record.id}` : `${base}/t/${encodeURIComponent(m.table.key)}?v=${m.view.id}` };
   },
 });
@@ -533,7 +540,7 @@ op({
   name: "export_database", title: "書き出す", scope: "read", shape: { database_id }, description: "定義、データ、出典、ビューをJSONで書き出す。画像を含むZIPは画面から書き出せる。",
   async run(ctx, i) {
     const data = await exportData(ctx.env.DB, i.database_id, ctx.user.id);
-    if (ctx.via === "mcp" && JSON.stringify(data).length > 800_000) throw new AppError("too_large", `大きすぎてMCPでは返せません。画面から書き出してください：${ctx.env.APP_ORIGIN}/d/${i.database_id}/edit/settings`);
+    if (ctx.via === "mcp" && JSON.stringify(data).length > 800_000) throw new AppError("too_large", `大きすぎてMCPでは返せません。画面から書き出してください：${await dbUrl(ctx, i.database_id)}/edit/settings`);
     return data;
   },
 });
@@ -551,7 +558,7 @@ op({
     const raw = i.record_id ? await ctx.env.DB.prepare("SELECT * FROM records WHERE id = ? AND database_id = ?").bind(i.record_id, i.database_id).first<Row>() : null;
     const r = raw && parseRow("record", raw);
     const field = r ? (findField(s, r.table_id, i.field)?.id ?? "body") : "body";
-    return { html: renderMarkdown(i.text, await loadDictionary(ctx.env.DB, s), { field, pins: r?.pins, selfId: r?.id, href: (id) => `/d/${i.database_id}/r/${id}` }).html };
+    return { html: renderMarkdown(i.text, await loadDictionary(ctx.env.DB, s), { field, pins: r?.pins, selfId: r?.id, href: (id) => `${dbPath(s.database)}/r/${id}` }).html };
   },
 });
 

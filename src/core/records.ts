@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AppError, invalid, newId, notFound, type Ctx, type Row } from "./base";
+import { dbPath, AppError, invalid, newId, notFound, type Ctx, type Row } from "./base";
 import { isEmpty, TYPES, type FieldDef } from "./fieldtypes";
 import { activeRelations, fieldsOf, findField, findRelation, findTable } from "./schema";
 import { fixTitles } from "./titles";
@@ -440,7 +440,7 @@ export async function presentRecords(db: D1Database, s: Schema, rows: Row[], o: 
     return {
       id: r.id, table: t.key, title: r.title, reading: r.reading, aliases: r.aliases, summary: r.summary, ...(o.body ? { body: r.body } : {}),
       values: presentValues(fieldsOf(s, r.table_id), r.props), ...(o.links ? { links: links.get(r.id) ?? [] } : {}), ...(image ? { image } : {}),
-      autolink: !!r.autolink, version: r.version, updated_at: r.updated_at, url: `${o.origin}/d/${r.database_id}/r/${r.id}`, ...(r.deleted_at ? { deleted_at: r.deleted_at } : {}),
+      autolink: !!r.autolink, version: r.version, updated_at: r.updated_at, url: `${o.origin}${dbPath(s.database)}/r/${r.id}`, ...(r.deleted_at ? { deleted_at: r.deleted_at } : {}),
     };
   });
 }
@@ -570,7 +570,7 @@ export async function getRecords(ctx: Ctx, databaseId: string, ids: string[], o:
     p.origins = Object.fromEntries(Object.entries(r.origins as Row).map(([k, v]) => [s.fields.find((f) => f.id === k)?.key ?? k, v.by]));
     p.pins = r.pins.map((x: Pin) => ({ ...x, field: s.fields.find((f) => f.id === x.field)?.key ?? x.field }));
     if (o.render) {
-      const href = (id: string) => `/d/${databaseId}/r/${id}`;
+      const href = (id: string) => `${dbPath(s.database)}/r/${id}`;
       p.html = Object.fromEntries(documentsOf(s, r).map((d) => [s.fields.find((f) => f.id === d.field)?.key ?? d.field, renderMarkdown(d.text, dict!, { field: d.field, pins: r.pins, selfId: r.id, href }).html]));
     }
     const [from, cited] = await Promise.all([

@@ -171,7 +171,7 @@ JSONの列は`TEXT`に保存する。1行の上限が2MBなので、本文と`pr
 users            (id, iss, sub, name, can_create_database)  -- (iss, sub)で一意
 sessions         (id, user_id, expires_at)                 -- 画面のログイン
 mcp_connections  (id, user_id, client_name, scopes, last_used_at, revoked_at)
-databases        (id, name, description, theme json, settings json, design json, -- designは9.3
+databases        (id, slug, name, description, theme json, settings json, design json, -- designは9.3
                   revision, deleted_at)
 members          (database_id, user_id, role)              -- owner / editor / viewer
 invites          (id, database_id, role, token_hash, created_by,
@@ -499,6 +499,10 @@ changes          (id, change_set_id, target_type, target_id,
 - テーブル、フィールド、リレーションはIDで指す。名前を変えても設定は壊れず、削除されたものは表示から外して警告する。
 - 変更は履歴に残り、丸ごとでも部分的にも取り消せる。書き出しにも含める。
 - データは変えない。件数などの集計は、表示のときに計算して保存しない。
+
+**URLの名前**
+
+データベースには、`/d/lisa`のような短いURLの名前を付けられる。半角の英小文字、数字、ハイフンで2〜40文字とし、全体で重複させない。変えられるのは所有者だけで、画面からもMCPの`update_database`からもでき、取り消せる。IDのURLはずっと使え、開くと短いURLに切り替わる。変える前の名前のURLは使えなくなる。
 
 **自由なコードは受け付けない。** HTML、CSS、JavaScriptをそのまま保存する機能は作らない。取り込んだ文章に紛れた指示をAIが実行した場合でも、閲覧画面で勝手なコードが動かず、データが外へ送られないようにするためである。足りない表現は、部品を足して応える。
 
