@@ -122,6 +122,14 @@ export interface RenderResult {
 
 const MANUAL = /^\[\[([^[\]|\n]{1,200})(?:\|([^[\]\n]{1,200}))?\]\]/;
 
+/** 固定済みの手動リンクで `to` を指しているか。本文に同じ表記が残っているときだけ true。本文全体の解析を省くために使う。 */
+export function pinnedManually(text: string, field: string, pins: Pin[], to: string): boolean {
+  const want = pins.filter((p) => p.manual && p.field === field && p.to === to).map((p) => p.surface);
+  if (!want.length) return false;
+  for (const m of text.matchAll(/\[\[([^[\]|\n]{1,200})(?:\|[^[\]\n]{1,200})?\]\]/g)) if (want.includes(normalize(m[1].trim()))) return true;
+  return false;
+}
+
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
 md.inline.ruler.before("link", "wikilink", (state, silent) => {
   if (!state.src.startsWith("[[", state.pos)) return false;

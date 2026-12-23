@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { pinnedManually } from "../src/shared/links";
 import type { Ctx, Row } from "../src/core/base";
 import { asAi, env, makeCtx, mcu, music, pageFetch, run, setup } from "./helpers";
 
@@ -347,4 +348,12 @@ it("書き出して読み込むと同じ内容になり、元とは独立して�
   expect((await run(c, "get_schema", { database_id: n.database_id })).views[0].name).toBe("棚");
   expect(s.tables).toHaveLength(4);
   await expect(run(c, "import_database", { data: { ...data, relations: [{ ...data.relations[0], to_id: "rec_aaaaaaaaaaaaaaaa" }] } })).rejects.toThrow(/参照先/);
+});
+
+it("固定済みの手動リンクは、本文に同じ表記が残っているときだけ近道で判定する", () => {
+  const pins = [{ field: "body", surface: "用語:石", manual: true, to: "a", by: "save" as const }, { field: "body", surface: "剣", manual: false, to: "b", by: "human" as const }];
+  expect(pinnedManually("前の[[用語:石|いし]]と剣", "body", pins, "a")).toBe(true);
+  expect(pinnedManually("書き換えて石だけになった", "body", pins, "a")).toBe(false);
+  expect(pinnedManually("前の[[用語:石|いし]]と剣", "body", pins, "b")).toBe(false);
+  expect(pinnedManually("[[用語:石]]", "other", pins, "a")).toBe(false);
 });

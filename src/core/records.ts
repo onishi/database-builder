@@ -4,7 +4,7 @@ import { isEmpty, TYPES, type FieldDef } from "./fieldtypes";
 import { activeRelations, fieldsOf, findField, findRelation, findTable } from "./schema";
 import { fixTitles } from "./titles";
 import { active, loadSchema, parseRow, same, setPath, type Schema, type Tx } from "./tx";
-import { Dictionary, renderMarkdown, type DictRow, type Pin } from "../shared/links";
+import { Dictionary, pinnedManually, renderMarkdown, type DictRow, type Pin } from "../shared/links";
 import { normalize } from "../shared/text";
 
 const values = z.record(z.string(), z.any()).describe("{フィールドkey: 値}。null で未入力に戻す");
@@ -611,7 +611,7 @@ async function backlinks(db: D1Database, s: Schema, dict: Dictionary, r: Row): P
   for (const raw of results) {
     if (!tables.has(raw.table_id)) continue;
     const x: Row = { ...raw, props: JSON.parse(raw.props), pins: JSON.parse(raw.pins) };
-    const kind = linksFrom(s, dict, x).get(r.id);
+    const kind = documentsOf(s, x).some((d) => pinnedManually(d.text, d.field, x.pins, r.id)) ? "manual" : linksFrom(s, dict, x).get(r.id);
     if (kind) out.push({ id: x.id, title: x.title, table: tables.get(x.table_id), summary: x.summary, kind });
   }
   return out;
