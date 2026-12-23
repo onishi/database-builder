@@ -1,6 +1,7 @@
 /** サーバーが組み立てたページ（src/core/page.ts）を描く */
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { A, fileUrl, imageRef, Img, navigate, op, Slide, Spoiler, State, tableOf, useDb, useLoad, Value, when, type Row } from "./lib";
+import { useState, type CSSProperties, type ReactNode } from "react";
+import { A, fileUrl, imageRef, Img, LoadMore, navigate, op, Slide, Spoiler, State, tableOf, useDb, useOp, useTyped, Value, when, type Row } from "./lib";
+import { pageInput } from "../shared/route";
 import { MapView } from "./map";
 import { NoteBlock } from "./note";
 import { Prose, Sources } from "./view";
@@ -148,24 +149,18 @@ export function TableView({ tableKey, url }: { tableKey: string; url: URL }) {
   const db = useDb();
   const t = tableOf(db.schema, tableKey);
   const p = url.searchParams;
-  const view = p.get("v");
-  const choose = useMemo(() => Object.fromEntries(p.getAll("f").map((x) => [x.slice(0, x.indexOf(":")), x.slice(x.indexOf(":") + 1)])), [p.getAll("f").join("&")]);
   const order = p.get("o");
-  const [q, setQ] = useState("");
-  const [dq, setDq] = useState("");
-  const [sort, setSort] = useState<Row | null>(null);
-  const [more, setMore] = useState<Row[]>([]);
-  useEffect(() => { const h = setTimeout(() => setDq(q), 250); return () => clearTimeout(h); }, [q]);
-  useEffect(() => { setSort(null); setQ(""); setDq(""); }, [tableKey, view]);
-  const query = { database_id: db.id, page: "view", table: t?.id, view: view ?? undefined, query: dq || undefined, choose, order: order === null ? undefined : Number(order), sort: sort ? [sort] : undefined };
-  const s = useLoad(async () => { if (!t) return {} as Row; const d = await op("load_page", query); setMore([]); return d; }, [db.id, t?.id, view, dq, sort?.field, sort?.dir, p.toString(), db.schema]);
+  const query = t ? pageInput(db.id, ["t", tableKey], p) : null;
+  const sort = (query?.sort as Row[] | undefined)?.[0] ?? null;
+  const s = useOp("load_page", query, { dep: db.schema, hold: tableKey });
+  const typed = useTyped(p.get("q") ?? "", (v) => go((n) => (v ? n.set("q", v) : n.delete("q"))));
   if (!t) return <p className="empty">テーブルが見つかりません。</p>;
   const m = s.data;
   const base = `${db.base}/t/${encodeURIComponent(t.key)}`;
   const go = (fn: (n: URLSearchParams) => void) => { const n = new URLSearchParams(p); fn(n); navigate(`${base}?${n}`, true); };
   const set = (k: string, v: string | null) => go((n) => { const keep = n.getAll("f").filter((x) => !x.startsWith(`${k}:`)); n.delete("f"); for (const x of [...keep, ...(v ? [`${k}:${v}`] : [])]) n.append("f", x); });
-  const items = m?.items ? [...m.items, ...more.flatMap((x) => x.items)] : [];
-  const next = (more.at(-1) ?? m)?.next_cursor;
+  const items = m?.items ? [...m.items, ...s.more.flatMap((x) => x.items)] : [];
+  const next = s.waiting ? undefined : (s.more.at(-1) ?? m)?.next_cursor;
   return (
     <main className="read wide">
       <h1>{t.name}</h1>
@@ -176,13 +171,13 @@ export function TableView({ tableKey, url }: { tableKey: string; url: URL }) {
           <A href={`${base}?v=table`} aria-current={m?.view?.id === "table" ? "page" : undefined}>表</A>
           <A href={`${base}?v=card`} aria-current={m?.view?.id === "card" ? "page" : undefined}>カード</A>
         </Slide>
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`${t.name}から探す`} aria-label={`${t.name}から探す`} />
+        <input {...typed.input} placeholder={`${t.name}から探す`} aria-label={`${t.name}から探す`} />
       </div>
       <State s={s}>{m?.view && <>
-        <Controls m={m} set={set} order={order} setOrder={(i) => go((n) => (i === null ? n.delete("o") : n.set("o", i)))} />
+        <Controls m={m} set={set} order={order} setOrder={(i) => go((n) => { n.delete("s"); if (i === null) n.delete("o"); else n.set("o", i); })} />
         <p className="count">{m.total}件</p>
-        {!m.total ? <p className="empty">該当するものがありません。</p> : <ViewBody m={m} items={items} sort={sort} onSort={(k) => setSort((c) => (c?.field === k ? (c.dir === "asc" ? { field: k, dir: "desc" } : null) : { field: k, dir: "asc" }))} />}
-        {next && <button className="more" onClick={async () => { const d = await op("load_page", { ...query, cursor: next }); setMore((x) => [...x, d]); }}>さらに表示</button>}</>}</State>
+        {!m.total ? <p className="empty">該当するものがありません。</p> : <ViewBody m={m} items={items} sort={sort} onSort={(k) => go((n) => (sort?.field !== k ? n.set("s", `${k}:asc`) : sort.dir === "asc" ? n.set("s", `${k}:desc`) : n.delete("s")))} />}
+        {next && <LoadMore next={next} load={async (cursor) => s.addMore(await op("load_page", { ...query, cursor }))} />}</>}</State>
     </main>
   );
 }

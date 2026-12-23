@@ -12,9 +12,10 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    // The Worker answers everything except built files under /assets.
-    "run_worker_first": ["/*", "!/assets/*"]
+    // 画面のHTMLはWorkerが返す。ないファイルにHTMLを返すと、下の長いキャッシュに残ってしまう
+    "not_found_handling": "none",
+    // 実在するファイルは直接返し、それ以外（画面、API、ないファイル）はWorkerが答える
+    "run_worker_first": ["/"]
   },
   "vars": {
     "APP_ORIGIN": "https://database-builder.wagaya.workers.dev",

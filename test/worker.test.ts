@@ -51,6 +51,27 @@ describe("HTTP", () => {
     await env.DB.prepare("UPDATE sessions SET expires_at = 1").run();
     expect((await post(h)).status).toBe(401);
   });
+  it("画面のHTMLに、最初の表示に要るデータを添える。参加していない人には添えない", async () => {
+    const c = await makeCtx(), other = await makeCtx();
+    const id = await mcu(c);
+    const w = await run(c, "write_records", { database_id: id, records: [{ table: "works", title: "</script><b>題名" }] });
+    const ASSETS = { fetch: async (r: Request) => (new URL(r.url).pathname === "/" ? new Response("<html>画面</html>", { headers: { etag: "x", "content-type": "text/html" } }) : new Response(null, { status: 404, headers: { "cache-control": "immutable" } })) } as unknown as Fetcher;
+    const heads = { [c.user.id]: await session(c.user.id), [other.user.id]: await session(other.user.id) };
+    const open = async (path: string, user?: string) => { const r = await req(path, user ? { headers: heads[user] } : {}, { ASSETS }); return { r, text: await r.text() }; };
+    const path = `/d/${id}/r/${w.records[0].id}`;
+    const { r, text } = await open(path, c.user.id);
+    expect(r.headers.get("cache-control")).toBe("private, no-store");
+    expect(r.headers.get("etag")).toBeNull();
+    expect(text.match(/<\/script>/g)).toHaveLength(1);
+    const data = JSON.parse(/id="boot">(.*)<\/script>/s.exec(text)![1]);
+    expect([data.me.user.id, data.schema.database.id, data.page.record.title]).toEqual([c.user.id, id, "</script><b>題名"]);
+    const no = (await open(path, other.user.id)).text;
+    expect(no).toContain('id="boot"');
+    expect(no).not.toContain("題名");
+    expect(no).not.toContain("MCU辞典");
+    expect((await open(path)).text).toBe("<html>画面</html>");
+    expect((await open("/assets/old.js", c.user.id)).r.headers.get("cache-control")).toBe("no-store");
+  });
   it("開発用ログインは本番のホスト名では働かない", async () => {
     const r = await req("/auth/login", {}, { DEV_LOGIN: "1" });
     expect(r.headers.get("set-cookie") ?? "").not.toContain("session");

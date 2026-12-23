@@ -1,6 +1,6 @@
 /** 個人の記録。本人だけに見える */
 import { useState } from "react";
-import { A, op, State, useAct, useDb, useLoad, type Row } from "./lib";
+import { A, op, State, useAct, useDb, useLoad, useOp, type Row } from "./lib";
 
 const Stars = ({ n }: { n: number }) => <span className="stars" role="img" aria-label={`評価 ${n}（5段階）`}>{"★".repeat(n)}<span>{"★".repeat(5 - n)}</span></span>;
 const day = (d: string) => { const [y, m, x] = d.split("-").map(Number); return `${y}年${m ? `${m}月` : ""}${x ? `${x}日` : ""}`; };
@@ -12,7 +12,7 @@ export function NoteView({ n }: { n: Row }) {
 export function NoteBlock({ recordId }: { recordId: string }) {
   const db = useDb();
   const { act, busy } = useAct();
-  const s = useLoad(() => op("get_my_notes", { database_id: db.id, record_id: recordId }), [db.id, recordId]);
+  const s = useOp("get_my_notes", { database_id: db.id, record_id: recordId });
   const [d, setD] = useState<Row | null>(null);
   if (!s.data) return null;
   const n: Row | null = s.data.note;
