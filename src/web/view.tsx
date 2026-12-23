@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { A, Img, navigate, op, relationsFor, State, tableOf, useAct, useDb, useLoad, when, type Row } from "./lib";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { A, Ext, Img, ownPath, navigate, op, relationsFor, State, tableOf, useAct, useDb, useLoad, when, type Row } from "./lib";
 import { RecordPage, TopPage } from "./page";
 
 export const columnName = (s: Row, t: Row, key: string): string => t.fields.find((x: Row) => x.key === key)?.name ?? relationsFor(s, t).find((x) => x.rel.key === key || x.rel.id === key || x.label === key)?.label ?? key;
@@ -36,6 +36,13 @@ export function Prose({ html, record, onPinned }: { html: string; record?: Row; 
   const db = useDb();
   const { act } = useAct();
   const box = useRef<HTMLDivElement>(null);
+  // 本文に書かれた、このサービス自身のURLは、外部リンクとして扱わない
+  const own = useMemo(() => {
+    if (!html.includes('target="_blank"')) return html;
+    const d = new DOMParser().parseFromString(html, "text/html");
+    for (const a of d.querySelectorAll<HTMLAnchorElement>("a[target]")) { const to = ownPath(a.getAttribute("href") ?? ""); if (to) { a.setAttribute("href", to); a.removeAttribute("target"); a.dataset.own = ""; } }
+    return d.body.innerHTML;
+  }, [html]);
   const cache = useRef(new Map<string, Row | null>());
   const [pop, setPop] = useState<{ x: number; y: number; items?: Row[]; card?: Row; pin?: { surface: string; manual: boolean; field: string } } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -59,7 +66,7 @@ export function Prose({ html, record, onPinned }: { html: string; record?: Row; 
     timer.current = setTimeout(async () => { const [card] = await light([a.dataset.rec!]); if (card && a.isConnected) setPop({ ...at(a), card }); }, 300);
   };
   const click = async (e: { target: EventTarget; preventDefault(): void; metaKey?: boolean; ctrlKey?: boolean }) => {
-    const a = (e.target as Element).closest<HTMLElement>("a.wl");
+    const a = (e.target as Element).closest<HTMLElement>("a.wl, a[data-own]");
     if (!a) return setPop(null);
     if (a.dataset.candidates) {
       e.preventDefault();
@@ -75,7 +82,7 @@ export function Prose({ html, record, onPinned }: { html: string; record?: Row; 
   };
   return (
     <div className="prose-wrap" ref={box} onMouseLeave={() => (clearTimeout(timer.current), setPop((p) => (p?.items ? p : null)))}>
-      <div className="prose" onClick={click} onMouseOver={over} onKeyDown={(e) => e.key === "Enter" && (e.target as Element).matches("a[data-candidates]") && click(e)} dangerouslySetInnerHTML={{ __html: html }} />
+      <div className="prose" onClick={click} onMouseOver={over} onKeyDown={(e) => e.key === "Enter" && (e.target as Element).matches("a[data-candidates]") && click(e)} dangerouslySetInnerHTML={{ __html: own }} />
       {pop && (
         <div className="pop" style={{ left: pop.x, top: pop.y }}>
           {pop.card && <A href={`${db.base}/r/${pop.card.id}`}>{pop.card.image && <Img of={pop.card.image} />}<strong>{pop.card.title}</strong><small>{tableOf(db.schema, pop.card.table)?.name}</small><p>{pop.card.summary}</p></A>}
@@ -117,7 +124,7 @@ export function Sources({ r }: { r: Row }) {
   const sources = [...new Map(cites.map((c: Row) => [c.source.id, c.source])).values()] as Row[];
   return (
     <details className="sources"><summary>出典（{sources.length}）</summary>
-      <ul>{sources.map((x) => <li key={x.id}>{x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer">{x.title}</a> : x.title} <span className="chip">{TRUST[x.trust]}</span> <small>{when(x.fetched_at)}</small>
+      <ul>{sources.map((x) => <li key={x.id}>{x.url ? <Ext href={x.url}>{x.title}</Ext> : x.title} <span className="chip">{TRUST[x.trust]}</span> <small>{when(x.fetched_at)}</small>
         <ul>{cites.filter((c: Row) => c.source.id === x.id).slice(0, 60).map((c: Row) => <li key={c.id}><small>{c.relation_id ? r.links.find((l: Row) => l.relation_id === c.relation_id)?.record.title ?? "つながり" : columnName(db.schema, t, ({ title: "タイトル", body: "本文", summary: "短い説明", reading: "ふりがな" } as Row)[c.field] ?? c.field)}</small>「{c.quote}」<em className={c.verification}>{VERIFY[c.verification]}</em></li>)}</ul></li>)}</ul>
     </details>
   );
