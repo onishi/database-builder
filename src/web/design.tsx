@@ -1,0 +1,216 @@
+/** 見せ方の編集。左で部品を並べ、右で実際の画面を確かめてから保存する */
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { A, op, relationsFor, tableOf, useAct, useDb, useLoad, useUnsaved, State, type Row } from "./lib";
+import { RecordPage, TopPage, ViewBody } from "./page";
+
+type Opt = [string, string];
+const fieldOpts = (t: Row, types?: string[]): Opt[] => t.fields.filter((f: Row) => (!types || types.includes(f.type))).map((f: Row) => [f.id, f.name]);
+const stepOpts = (s: Row, t: Row): Opt[] => relationsFor(s, t).map((x) => [`${x.rel.id}:${x.dir}`, `${x.label}（${x.other.name}）`]);
+const stepTable = (s: Row, t: Row, id?: string): Row | undefined => relationsFor(s, t).find((x) => `${x.rel.id}:${x.dir}` === id)?.other;
+const viewOpts = (s: Row, t?: Row): Opt[] => s.views.filter((v: Row) => !t || v.table_id === t.id).map((v: Row) => [v.id, t ? v.name : `${tableOf(s, v.table)?.name}：${v.name}`]);
+
+export const Pick = ({ label, v, opts, set, none = "なし" }: { label: string; v?: string | null; opts: Opt[]; set: (v?: string) => void; none?: string | null }) => <label className="stack">{label}<select value={v ?? ""} onChange={(e) => set(e.target.value || undefined)}>{none !== null && <option value="">{none}</option>}{v && !opts.some(([k]) => k === v) && <option value={v}>（今は使えない項目）</option>}{opts.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>;
+const Txt = ({ label, v, set, placeholder }: { label: string; v?: string; set: (v?: string) => void; placeholder?: string }) => <label className="stack">{label}<input value={v ?? ""} placeholder={placeholder} onChange={(e) => set(e.target.value || undefined)} /></label>;
+const Num = ({ label, v, set }: { label: string; v?: number; set: (v?: number) => void }) => <label className="stack">{label}<input type="number" min={1} max={200} value={v ?? ""} onChange={(e) => set(e.target.value ? Number(e.target.value) : undefined)} /></label>;
+export const Check = ({ label, v, set }: { label: string; v?: boolean; set: (v: boolean) => void }) => <label className="check"><input type="checkbox" checked={!!v} onChange={(e) => set(e.target.checked)} />{label}</label>;
+export const Many = ({ label, v = [], opts, set }: { label: string; v?: string[]; opts: Opt[]; set: (v: string[]) => void }) => <fieldset><legend>{label}</legend>
+  {v.map((k, i) => <div className="rowline" key={k}><span>{opts.find(([o]) => o === k)?.[1] ?? "（今は使えない項目）"}</span><button type="button" aria-label="上へ" disabled={!i} onClick={() => set(swap(v, i, i - 1))}>↑</button><button type="button" onClick={() => set(v.filter((x) => x !== k))}>外す</button></div>)}
+  <select aria-label={`${label}に足す`} value="" onChange={(e) => set([...v, e.target.value])}><option value="">＋ 足す</option>{opts.filter(([k]) => !v.includes(k)).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></fieldset>;
+const swap = <T,>(xs: T[], i: number, j: number): T[] => { const n = [...xs]; [n[i], n[j]] = [n[j], n[i]]; return n; };
+
+const PAGE_PARTS: Opt[] = [["body", "本文"], ["links", "つながり"], ["fields", "項目の表"], ["text", "長文の項目"], ["images", "画像"], ["neighbors", "前後の移動"], ["map", "地図"], ["note", "自分の記録"], ["backlinks", "触れているページ"], ["sources", "出典"]];
+const TOP_PARTS: Opt[] = [["view", "一覧（ビュー）"], ["recent", "新しいもの・これから"], ["ranking", "つながりの多い順"], ["choices", "選択肢ごとの入口"], ["text", "文章"], ["tables", "メニューの一覧"], ["updated", "最近の更新"]];
+const STYLES: Opt[] = [["list", "一覧"], ["tiles", "札"], ["cards", "カード"], ["inline", "1行"], ["strip", "分布の帯"]];
+
+/** 部品の並び。順番を変え、開いて中を直す */
+function Parts({ xs, kinds, set, form, move }: { xs: Row[]; kinds: Opt[]; set: (xs: Row[]) => void; form: (x: Row, up: (p: Row) => void) => ReactNode; move?: (x: Row, i: number) => ReactNode }) {
+  return <>{xs.map((x, i) => <details className="part" key={i}><summary><span>{x.title || kinds.find(([k]) => k === x.type)?.[1]}{x.title && <small>　{kinds.find(([k]) => k === x.type)?.[1]}</small>}</span>
+    {move?.(x, i)}<button type="button" aria-label="上へ" disabled={!i} onClick={(e) => (e.preventDefault(), set(swap(xs, i, i - 1)))}>↑</button><button type="button" aria-label="下へ" disabled={i === xs.length - 1} onClick={(e) => (e.preventDefault(), set(swap(xs, i, i + 1)))}>↓</button><button type="button" onClick={(e) => (e.preventDefault(), set(xs.filter((_, j) => j !== i)))}>外す</button></summary>
+    <div>{form(x, (p) => set(xs.map((y, j) => (i === j ? JSON.parse(JSON.stringify({ ...y, ...p })) : y))))}</div></details>)}
+    <select aria-label="部品を足す" value="" onChange={(e) => set([...xs, { type: e.target.value }])}><option value="">＋ 部品を足す</option>{kinds.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></>;
+}
+
+/** まだ選び終えていない部品は、プレビューにも保存にも含めない */
+const ready = (x: Row): boolean => ({ links: () => !!x.path?.[0] && (x.as !== "strip" || !!x.strip_view), fields: () => !!x.fields?.length, text: () => !!(x.field || x.text), neighbors: () => !!x.views?.length, view: () => !!x.view, recent: () => !!(x.view && x.date), ranking: () => !!(x.view && x.by), choices: () => !!(x.table && x.field) } as Record<string, () => boolean>)[x.type]?.() ?? true;
+const readyPage = (p: Row): Row => ({ ...p, ...Object.fromEntries(["main", "side", "bottom"].filter((a) => p[a]).map((a) => [a, p[a].filter(ready).map((x: Row) => ({ ...x, ...(x.where ? { where: x.where.filter((c: Row) => c.by && c.in?.length) } : {}) }))])) });
+
+function PageForm({ x, up, t }: { x: Row; up: (p: Row) => void; t: Row }) {
+  const { schema: s } = useDb();
+  const all: Opt[] = [...fieldOpts(t), ...stepOpts(s, t)];
+  switch (x.type) {
+    case "fields": return <><Txt label="見出し" v={x.title} set={(title) => up({ title })} /><Many label="出す項目" v={x.fields} opts={all} set={(fields) => up({ fields })} /></>;
+    case "text": return <><Pick label="項目" v={x.field} opts={fieldOpts(t, ["markdown", "text"])} set={(field) => up({ field })} /><Txt label="見出し" v={x.title} set={(title) => up({ title })} /><Check label="最初は折りたたむ" v={x.fold} set={(fold) => up({ fold })} /></>;
+    case "images": return <Pick label="項目" none="すべての画像" v={x.field} opts={fieldOpts(t, ["image"])} set={(field) => up({ field })} />;
+    case "neighbors": return <Many label="並びに使うビュー" v={x.views} opts={viewOpts(s, t)} set={(views) => up({ views })} />;
+    case "links": return <LinksForm x={x} up={up} t={t} />;
+    default: return <p className="hint">設定する項目はありません。</p>;
+  }
+}
+function LinksForm({ x, up, t }: { x: Row; up: (p: Row) => void; t: Row }) {
+  const { schema: s } = useDb();
+  const mid = stepTable(s, t, x.path?.[0]);
+  const end = x.path?.[1] ? mid && stepTable(s, mid, x.path[1]) : mid;
+  const two = !!x.path?.[1];
+  const rel = (id?: string): Row | undefined => s.relations.find((r: Row) => r.id === id?.split(":")[0]);
+  const pre = (on: string, xs: Opt[], name: string): Opt[] => xs.map(([k, n]) => [`${on}:${k}`, `${name}：${n}`]);
+  const scope: Opt[] = [...[rel(x.path?.[0]), rel(x.path?.[1])].flatMap((r) => (r ? pre("rel", fieldOpts(r), "つながり") : [])), ...(two && mid ? pre("via", [...fieldOpts(mid), ...stepOpts(s, mid)], mid.name) : []), ...(end ? pre("target", [...fieldOpts(end), ...(two ? [] : stepOpts(s, end))], end.name) : [])];
+  const uniq = scope.filter(([k], i) => scope.findIndex(([y]) => y === k) === i);
+  const reset = { with: undefined, where: undefined, fallback: undefined, group_by: undefined, sort: undefined, number: undefined, strip_view: undefined };
+  const optionsOf = (by?: string): Opt[] | undefined => { const f = [...s.tables, ...s.relations].flatMap((o: Row) => o.fields).find((f: Row) => f.id === by?.split(":")[1]); return f?.config.options?.map((o: Row) => [o.id, o.name]); };
+  const cond = (c: Row, set: (c: Row) => void) => <><Pick label="項目" v={c.by} opts={uniq} set={(by) => set({ by, in: [] })} />{c.by && (optionsOf(c.by) ? <Many label="次のどれか" v={c.in} opts={optionsOf(c.by)!} set={(xs) => set({ ...c, in: xs })} /> : <Titles by={c.by} v={c.in ?? []} set={(xs) => set({ ...c, in: xs })} />)}</>;
+  return <>
+    <Pick label="たどるつながり" v={x.path?.[0]} opts={stepOpts(s, t)} set={(p) => up({ ...reset, path: p ? [p] : undefined })} />
+    {mid && <Pick label="さらにその先（中間を飛ばす）" v={x.path?.[1]} opts={stepOpts(s, mid)} set={(p) => up({ ...reset, path: p ? [x.path[0], p] : [x.path[0]] })} />}
+    {mid && <><Txt label="見出し" v={x.title} set={(title) => up({ title })} />
+      <Pick label="形" none={null} v={x.as ?? "list"} opts={STYLES} set={(as) => up({ as })} />
+      {x.as === "strip" ? <Pick label="全体の並びに使うビュー" v={x.strip_view} opts={viewOpts(s, end)} set={(strip_view) => up({ strip_view })} /> : <>
+        <Many label="横に添える項目" v={x.with} opts={uniq} set={(xs) => up({ with: xs.length ? xs : undefined })} />
+        <Pick label="見出しで分ける" v={x.group_by} opts={[...(two ? [["via", `${mid.name}ごと`] as Opt] : []), ...uniq]} set={(group_by) => up({ group_by })} />
+        <Pick label="並べ替え" none="標準" v={x.sort?.by} opts={[["title", "名前"], ["count", "つながりの多さ"], ...uniq.filter(([k]) => !k.startsWith("via"))]} set={(by) => up({ sort: by ? { by, dir: by === "count" ? "desc" : "asc" } : undefined })} />
+        {x.sort && <Check label="大きい・新しいものから" v={x.sort.dir === "desc"} set={(d) => up({ sort: { ...x.sort, dir: d ? "desc" : "asc" } })} />}
+        {two && <Pick label="相手がないときに出す項目" v={x.fallback} opts={fieldOpts(mid, ["text"])} set={(fallback) => up({ fallback })} />}
+        {two && <Check label="回数を添える" v={x.show_count} set={(show_count) => up({ show_count })} />}
+        {x.as === "tiles" && <Check label="番号を付ける" v={!!x.number} set={(n) => up({ number: n ? {} : undefined })} />}
+        {x.as === "tiles" && x.number && <fieldset><legend>番号を付けるもの（選ばなければすべて）</legend>{cond(x.number, (number) => up({ number: number.by ? number : {} }))}</fieldset>}
+        <Num label="最初に見せる件数" v={x.limit} set={(limit) => up({ limit })} /></>}
+      <fieldset><legend>絞り込み</legend>{(x.where ?? []).map((c: Row, i: number) => <div key={i}>{cond(c, (n) => up({ where: x.where.map((y: Row, j: number) => (i === j ? n : y)) }))}<button type="button" onClick={() => up({ where: x.where.filter((_: Row, j: number) => i !== j) })}>この条件を外す</button></div>)}<button type="button" onClick={() => up({ where: [...(x.where ?? []), {}] })}>＋ 条件</button></fieldset>
+      <Check label="最初は折りたたむ" v={x.fold} set={(fold) => up({ fold })} /></>}</>;
+}
+/** 相手のレコードや値を、候補から選ぶ */
+function Titles({ by, v, set }: { by: string; v: string[]; set: (xs: string[]) => void }) {
+  const db = useDb();
+  const m = /(rlt_\w+):(in|out)$/.exec(by);
+  const r = m && db.schema.relations.find((x: Row) => x.id === m[1]);
+  const table = r && (m![2] === "out" ? r.to_table_id : r.from_table_id);
+  const s = useLoad(async () => (table ? op("search_records", { database_id: db.id, table, limit: 200 }) : { records: [] }), [table]);
+  if (!r) return <Txt label="値（、で区切る）" v={v.join("、")} set={(x) => set((x ?? "").split("、").filter(Boolean))} />;
+  return <Many label="次のどれか" v={v} opts={(s.data?.records ?? []).map((x: Row) => [x.id, x.title])} set={set} />;
+}
+function TopForm({ x, up }: { x: Row; up: (p: Row) => void }) {
+  const { schema: s } = useDb();
+  const v = s.views.find((y: Row) => y.id === x.view);
+  const t = tableOf(s, x.type === "choices" ? x.table : v?.table_id);
+  const head = <Txt label="見出し" v={x.title} set={(title) => up({ title })} />;
+  const view = (label: string) => <Pick label={label} v={x.view} opts={viewOpts(s)} set={(w) => up({ view: w, date: undefined, by: undefined, strip_view: undefined })} />;
+  switch (x.type) {
+    case "text": return <>{head}<label className="stack">文章（Markdown）<textarea rows={4} value={x.text ?? ""} onChange={(e) => up({ text: e.target.value })} /></label></>;
+    case "view": return <>{view("ビュー")}{head}<Num label="件数" v={x.limit} set={(limit) => up({ limit })} /></>;
+    case "recent": return <>{view("対象のビュー")}{t && <Pick label="日付の項目" v={x.date} opts={fieldOpts(t, ["date"])} set={(date) => up({ date })} />}<Pick label="向き" none={null} v={x.when ?? "past"} opts={[["past", "新しいもの"], ["future", "これからのもの"]]} set={(when) => up({ when })} />{head}<Num label="件数" v={x.limit} set={(limit) => up({ limit })} /></>;
+    case "ranking": return <>{view("対象のビュー")}{t && <Pick label="数えるつながり" v={x.by} opts={stepOpts(s, t)} set={(by) => up({ by, strip_view: undefined })} />}{t && x.by && <Pick label="分布の帯に使うビュー" v={x.strip_view} opts={viewOpts(s, stepTable(s, t, x.by))} set={(strip_view) => up({ strip_view })} />}{head}<Num label="件数" v={x.limit} set={(limit) => up({ limit })} /></>;
+    case "choices": return <><Pick label="テーブル" v={x.table} opts={s.tables.map((y: Row) => [y.id, y.name])} set={(table) => up({ table, field: undefined, view: undefined })} />{t && <Pick label="選択肢の項目" v={x.field} opts={fieldOpts(t, ["select"])} set={(field) => up({ field })} />}{t && <Pick label="開くビュー" none="標準" v={x.view} opts={viewOpts(s, t)} set={(w) => up({ view: w })} />}{head}</>;
+    case "updated": return <>{head}<Num label="件数" v={x.limit} set={(limit) => up({ limit })} /></>;
+    default: return head;
+  }
+}
+
+const AREAS: Opt[] = [["main", "本文の列"], ["side", "脇の列"], ["bottom", "下の段"]];
+
+export function DesignPage({ tab }: { tab: string }) {
+  const db = useDb();
+  const s = useLoad(() => op("get_design", { database_id: db.id }), [db.id, db.schema]);
+  return <State s={s}>{s.data && <DesignForm key={JSON.stringify([s.data.raw, db.schema.database.theme]) + tab} raw={s.data.raw} tab={tab} />}</State>;
+}
+function DesignForm({ raw, tab }: { raw: Row; tab: string }) {
+  const db = useDb();
+  const { act, busy } = useAct();
+  const { schema } = db;
+  const base = `/d/${db.id}/edit/design`;
+  const t = tableOf(schema, tab);
+  const start = useMemo(() => ({
+    theme: { ...schema.database.theme }, menu: raw.menu ?? null, top: raw.top ?? null, page: t ? (raw[`page.${t.id}`] ?? null) : null,
+    colors: Object.fromEntries(Object.entries(raw).filter(([k]) => k.startsWith("colors.")).map(([k, v]) => [k.slice(7), v])) as Row,
+  }), []);
+  const [d, setD] = useState<Row>(start);
+  const set = (p: Row) => setD((x) => ({ ...x, ...p }));
+  const dirty = JSON.stringify(d) !== JSON.stringify(start);
+  useUnsaved(dirty);
+  const page: Row = d.page ?? {};
+  const setPage = (p: Row) => set({ page: JSON.parse(JSON.stringify({ ...page, ...p })) });
+  const input = useMemo(() => {
+    const out: Row = {};
+    if (tab === "theme") {
+      out.theme = { paper: null, heading: null, heading_font: null, radius: null, density: null, ...d.theme };
+      out.colors = Object.entries(d.colors).map(([field, options]) => ({ field, options })).filter((c) => schema.tables.some((x: Row) => x.fields.some((f: Row) => f.id === c.field)));
+    } else if (tab === "top") {
+      out.menu = d.menu;
+      out.top = d.top && d.top.filter(ready);
+    } else if (t) out.pages = [{ table: t.id, page: d.page && readyPage(d.page) }];
+    return out;
+  }, [d]);
+  const save = async () => { await act("update_design", { database_id: db.id, ...input }, { done: "見せ方を保存しました", after: db.reload }); };
+  const colorsOf = (f: Row) => f.config.options.map((o: Row) => <div className="rowline" key={o.id}><input type="color" aria-label={`${o.name}の色`} value={d.colors[f.id]?.[o.id] ?? "#cccccc"} onChange={(e) => set({ colors: { ...d.colors, [f.id]: { ...d.colors[f.id], [o.id]: e.target.value } } })} /><span>{o.name}{!d.colors[f.id]?.[o.id] && <small>（色なし）</small>}</span>{d.colors[f.id]?.[o.id] && <button type="button" onClick={() => set({ colors: { ...d.colors, [f.id]: { ...d.colors[f.id], [o.id]: null } } })}>消す</button>}</div>);
+  const theme = (p: Row) => set({ theme: JSON.parse(JSON.stringify({ ...d.theme, ...p })) });
+  const color = (label: string, k: string, dflt: string) => <div className="rowline"><input type="color" aria-label={label} value={d.theme[k] ?? dflt} onChange={(e) => theme({ [k]: e.target.value })} /><span>{label}</span>{d.theme[k] && k !== "accent" && <button type="button" onClick={() => theme({ [k]: undefined })}>標準に戻す</button>}</div>;
+  return (
+    <div>
+      <div className="bar"><h1>見せ方</h1><button className="primary" disabled={busy || !dirty} onClick={save}>{busy ? "保存中…" : "保存"}</button></div>
+      <nav className="tabs"><A href={base} aria-current={tab === "theme" ? "page" : undefined}>色と書体</A><A href={`${base}/top`} aria-current={tab === "top" ? "page" : undefined}>トップとメニュー</A><A href={`/d/${db.id}/edit/views`}>一覧（ビュー）</A>{schema.tables.map((x: Row) => <A key={x.id} href={`${base}/${encodeURIComponent(x.key)}`} aria-current={t?.id === x.id ? "page" : undefined}>{x.name}のページ</A>)}</nav>
+      <p className="hint">見せ方だけが変わり、データは変わりません。接続したAIに「作品のページの右側に監督を出して」のように頼んでも、同じ設定を変えられます。</p>
+      <div className="design"><div>
+        {tab === "theme" && <><section className="panel"><h2>全体</h2>{color("主な色", "accent", "#31506b")}{color("地の色", "paper", "#fbfbf9")}{color("見出しの色", "heading", "#22262a")}
+          <Txt label="アイコン（絵文字）" v={d.theme.icon} set={(icon) => theme({ icon: icon ?? "" })} /><Pick label="本文の書体" none="標準（ゴシック）" v={d.theme.font} opts={[["sans", "ゴシック"], ["serif", "明朝"], ["rounded", "丸ゴシック"]]} set={(font) => theme({ font: font ?? "sans" })} /><Pick label="見出しの書体" none="本文と同じ" v={d.theme.heading_font} opts={[["sans", "ゴシック"], ["heavy", "太いゴシック"], ["serif", "明朝"], ["rounded", "丸ゴシック"]]} set={(heading_font) => theme({ heading_font })} />
+          <Pick label="角の丸み" none="標準" v={d.theme.radius} opts={[["none", "なし"], ["small", "小さい"], ["large", "大きい"]]} set={(radius) => theme({ radius })} /><Pick label="間隔" none="標準" v={d.theme.density} opts={[["compact", "詰める"], ["relaxed", "広げる"]]} set={(density) => theme({ density })} /></section>
+          <h2>選択肢の色</h2><p className="hint">レコードを色分けするには、「作品のページ」などで、色分けに使う項目も選びます。</p>
+          {schema.tables.flatMap((x: Row) => x.fields.filter((f: Row) => f.type === "select" && !f.config.spoiler && f.config.options?.length).map((f: Row) => <details className="part" key={f.id} open={!!d.colors[f.id]}><summary><span>{x.name}の「{f.name}」</span></summary><div>{colorsOf(f)}</div></details>))}</>}
+        {tab === "top" && <><h2>メニュー</h2>{!d.menu ? <p>標準（関係を表すもの以外のすべてのテーブル） <button type="button" onClick={() => set({ menu: schema.tables.filter((x: Row) => !x.title_template).map((x: Row) => ({ table: x.id })) })}>並びを決める</button></p> : <>
+          {d.menu.map((m: Row, i: number) => { const up = (p: Row) => set({ menu: d.menu.map((y: Row, j: number) => (i === j ? JSON.parse(JSON.stringify({ ...y, ...p })) : y)) }); const name = m.record ? "レコード" : m.view ? schema.views.find((v: Row) => v.id === m.view)?.name : tableOf(schema, m.table)?.name; return <div className="rowline" key={i}><span>{name}</span><input aria-label={`${name}の呼び名`} placeholder="呼び名" value={m.label ?? ""} onChange={(e) => up({ label: e.target.value || undefined })} /><button type="button" aria-label="上へ" disabled={!i} onClick={() => set({ menu: swap(d.menu, i, i - 1) })}>↑</button><button type="button" onClick={() => set({ menu: d.menu.filter((_: Row, j: number) => j !== i) })}>外す</button></div>; })}
+          <select aria-label="メニューに足す" value="" onChange={(e) => set({ menu: [...d.menu, e.target.value.startsWith("view_") ? { view: e.target.value } : { table: e.target.value }] })}><option value="">＋ 足す</option>{schema.tables.map((x: Row) => <option key={x.id} value={x.id}>{x.name}</option>)}{viewOpts(schema).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select> <button type="button" onClick={() => set({ menu: null })}>標準に戻す</button></>}
+          <h2>トップの部品</h2>{!d.top ? <p>標準（テーブルの一覧と最近の更新） <button type="button" onClick={() => set({ top: [{ type: "tables" }, { type: "updated" }] })}>組み立てる</button></p> : <><Parts xs={d.top} kinds={TOP_PARTS} set={(top) => set({ top })} form={(x, up) => <TopForm x={x} up={up} />} /> <button type="button" onClick={() => set({ top: null })}>標準に戻す</button></>}</>}
+        {t && <><section className="panel"><Pick label="色分けに使う項目" v={page.color} opts={fieldOpts(t, ["select"])} set={(c) => setPage({ color: c })} /><Many label="見出しに出す項目" v={page.header} opts={fieldOpts(t)} set={(header) => setPage({ header })} />
+          <Many label="表示しないもの" v={page.hidden} opts={[...fieldOpts(t), ...stepOpts(schema, t), ["body", "本文"], ["note", "自分の記録"], ["backlinks", "触れているページ"], ["sources", "出典"]]} set={(hidden) => setPage({ hidden })} /><Check label="配置していない項目も自動で出す" v={page.rest !== false} set={(r) => setPage({ rest: r ? undefined : false })} /></section>
+          {AREAS.map(([a, n], ai) => <div key={a}><h2>{n}</h2><Parts xs={page[a] ?? []} kinds={PAGE_PARTS} set={(xs) => setPage({ [a]: xs })} form={(x, up) => <PageForm x={x} up={up} t={t} />}
+            move={(x, i) => <select aria-label="置き場所" value={a} onClick={(e) => e.stopPropagation()} onChange={(e) => setPage({ [a]: page[a].filter((_: Row, j: number) => j !== i), [e.target.value]: [...(page[e.target.value] ?? []), x] })} style={{ width: "auto" }}>{AREAS.map(([k, m], j) => <option key={k} value={k}>{j === ai ? m : `→ ${m}`}</option>)}</select>} /></div>)}
+          {d.page && <p><button type="button" onClick={() => set({ page: null })}>このページを標準に戻す</button></p>}</>}
+        {tab !== "theme" && tab !== "top" && !t && <p className="empty">テーブルが見つかりません。</p>}
+      </div><Preview tab={tab} table={t} design={input} theme={d.theme} /></div>
+    </div>
+  );
+}
+
+function Preview({ tab, table, design, theme }: { tab: string; table?: Row; design: Row; theme: Row }) {
+  const db = useDb();
+  const [draft, setDraft] = useState(design);
+  const [id, setId] = useState("");
+  useEffect(() => { const h = setTimeout(() => setDraft(design), 400); return () => clearTimeout(h); }, [design]);
+  const target = table ?? (tab === "theme" ? db.schema.tables.find((x: Row) => x.fields.some((f: Row) => f.id in Object.fromEntries((design.colors ?? []).map((c: Row) => [c.field, 1]))) && x.record_count) : undefined);
+  // つながりの多いものほど確かめやすいので、件数の多いリレーションの順に見本を選ぶ
+  const samples = useLoad(async () => { if (!target) return { records: [] }; const rel = relationsFor(db.schema, target)[0]; return op("search_records", { database_id: db.id, table: target.id, limit: 30, ...(rel ? { sort: [{ field: `${rel.rel.id}:${rel.dir}`, dir: "desc" }] } : {}) }); }, [db.id, target?.id]);
+  const rec = id || samples.data?.records[0]?.id;
+  const s = useLoad(async (): Promise<Row> => (target ? (rec ? op("load_page", { database_id: db.id, page: "record", record_id: rec, draft: { design: draft } }) : { none: true }) : op("load_page", { database_id: db.id, page: "top", draft: { design: draft } })), [draft, rec, target?.id]);
+  const style = { "--accent": theme.accent ?? "#31506b", "--paper": theme.paper ?? "#fbfbf9", "--head": theme.heading ?? "var(--fg)", "--bg": "light-dark(var(--paper), color-mix(in oklab, var(--paper) 6%, #15171a))" } as Row;
+  return (
+    <div><div className="bar"><h2>プレビュー</h2>{target && <select aria-label="見本のレコード" value={rec ?? ""} onChange={(e) => setId(e.target.value)} style={{ width: "auto", maxWidth: "16rem" }}>{samples.data?.records.map((r: Row) => <option key={r.id} value={r.id}>{r.title}</option>)}</select>}</div>
+      <div className="preview" style={style} data-font={theme.font} data-headfont={theme.heading_font} data-radius={theme.radius} data-density={theme.density}>
+        {s.error ? <p className="empty err">{s.error.message}</p> : !s.data ? <p className="empty">読み込み中…</p> : s.data.none ? <p className="empty">レコードがまだありません。</p> : s.data.page === "top" ? <TopPage m={s.data} /> : <RecordPage m={s.data} reload={s.reload} />}</div></div>
+  );
+}
+
+// ---------------------------------------------------------------- ビューの設定（一覧の形）
+
+export const KINDS: Opt[] = [["table", "表"], ["card", "カード"], ["shelf", "背表紙の棚"], ["rows", "行ごとの札"], ["tiles", "札"], ["timeline", "年表"]];
+export function ViewOptions({ t, kind, c, up }: { t: Row; kind: string; c: Row; up: (p: Row) => void }) {
+  const { schema: s } = useDb();
+  const groups = fieldOpts(t, ["select", "date", "text", "number", "boolean"]);
+  const sorts: Opt[] = [["title", "名前"], ["updated_at", "更新日時"], ...t.fields.filter((f: Row) => !["markdown", "image", "location"].includes(f.type)).map((f: Row) => [f.id, f.name] as Opt), ...stepOpts(s, t).map(([k, n]) => [k, `${n}の件数`] as Opt)];
+  const ctl = c.controls ?? {};
+  const setCtl = (p: Row) => { const n = { ...ctl, ...p }; up({ controls: n.filters?.length || n.sorts?.length ? n : undefined }); };
+  return <>
+    {kind === "shelf" && <Pick label="背の高さに使う項目" v={c.size} opts={[...fieldOpts(t, ["number", "duration"]), ...stepOpts(s, t)]} set={(size) => up({ size })} />}
+    {kind === "rows" && <Pick label="1件を1行にして、並べる相手" none="使わない（見出しごとの行）" v={c.items?.path} opts={stepOpts(s, t)} set={(p) => up({ items: p ? { path: p, number: {} } : undefined })} />}
+    {!(kind === "rows" && c.items) && <Pick label="見出しで分ける" v={c.group_by} opts={groups} set={(group_by) => up({ group_by })} />}
+    {kind === "timeline" && <Pick label="左に出す時期" v={c.time} opts={fieldOpts(t)} set={(time) => up({ time })} />}
+    {["tiles", "rows"].includes(kind) && !c.items && <Check label="通し番号を付ける" v={c.numbered} set={(numbered) => up({ numbered: numbered || undefined })} />}
+    {kind === "table" && <Many label="件数を棒で見せるつながり" v={c.counts} opts={stepOpts(s, t)} set={(xs) => up({ counts: xs.length ? xs : undefined })} />}
+    <Pick label="並べ替え" none="名前" v={c.sort?.[0]?.field} opts={sorts} set={(f) => up({ sort: f ? [{ field: f, dir: c.sort?.[0]?.dir ?? "asc" }] : undefined })} />
+    {c.sort && <Check label="大きい・新しいものから" v={c.sort[0].dir === "desc"} set={(x) => up({ sort: [{ ...c.sort[0], dir: x ? "desc" : "asc" }, ...c.sort.slice(1)] })} />}
+    <Many label="読む人が押せる絞り込み" v={ctl.filters} opts={fieldOpts(t, ["select", "boolean"])} set={(filters) => setCtl({ filters })} />
+    <fieldset><legend>読む人が選べる並び順</legend>{(ctl.sorts ?? []).map((x: Row, i: number) => { const set = (p: Row) => setCtl({ sorts: ctl.sorts.map((y: Row, j: number) => (i === j ? { ...y, ...p } : y)) }); return <div className="rowline" key={i}><input aria-label="並び順の名前" required value={x.label} onChange={(e) => set({ label: e.target.value })} /><select aria-label="並べる項目" value={x.sort[0].field} onChange={(e) => set({ sort: [{ ...x.sort[0], field: e.target.value }] })}>{sorts.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select><select aria-label="向き" value={x.sort[0].dir} onChange={(e) => set({ sort: [{ ...x.sort[0], dir: e.target.value }] })}><option value="asc">昇順</option><option value="desc">降順</option></select><button type="button" onClick={() => setCtl({ sorts: ctl.sorts.filter((_: Row, j: number) => i !== j) })}>外す</button></div>; })}<button type="button" onClick={() => setCtl({ sorts: [...(ctl.sorts ?? []), { label: "名前順", sort: [{ field: "title", dir: "asc" }] }] })}>＋ 並び順</button></fieldset></>;
+}
+export function ViewPreview({ t, name, kind, config }: { t: Row; name: string; kind: string; config: Row }) {
+  const db = useDb();
+  const key = JSON.stringify([kind, config]);
+  const [k, setK] = useState(key);
+  useEffect(() => { const h = setTimeout(() => setK(key), 400); return () => clearTimeout(h); }, [key]);
+  const s = useLoad(() => op("load_page", { database_id: db.id, page: "view", table: t.id, limit: 40, draft: { view: { name, kind, config } } }), [k, t.id]);
+  return <div className="preview" style={{ maxHeight: "40vh", overflow: "auto" }}>{s.error ? <p className="err">{s.error.message}</p> : s.data ? <><p className="count">{s.data.total}件</p><ViewBody m={s.data} items={s.data.items} /></> : "読み込み中…"}</div>;
+}

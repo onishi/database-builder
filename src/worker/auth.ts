@@ -6,9 +6,10 @@
  */
 import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import * as oidc from "openid-client";
-import { newId, now, sha256, type Env, type Row, type Scope } from "../core/base";
+import { AppError, newId, now, sha256, type Env, type Row, type Scope } from "../core/base";
+import { findInvite, useInvite } from "../core/members";
 import { esc, notInvited, page, SERVICE } from "./pages";
-import { admit, toUser, type Identity, type User } from "./users";
+import { admit, toUser, userById, type Identity, type User } from "./users";
 
 export type WorkerEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
 export interface McpProps {
@@ -83,9 +84,15 @@ const safePath = (p: string | null) => (p && /^\/(?![/\\])/.test(p) && !p.starts
 export async function login(env: Env, request: Request): Promise<Response> {
   const to = safePath(new URL(request.url).searchParams.get("to"));
   if (devLogin(env, request)) {
-    const user = await admit(env, { iss: "dev", sub: "dev", name: "開発者", email: env.OWNER_EMAIL, email_verified: true });
+    // 招待の確認用に、?as=guest で別の人としても入れる
+    const user = await admit(env, new URL(request.url).searchParams.get("as") === "guest" ? DEV_GUEST : { iss: "dev", sub: "dev", name: "開発者", email: env.OWNER_EMAIL, email_verified: true });
     return user ? startSession(env, user, to) : notInvited();
   }
+  return startLogin(env, { to });
+}
+const DEV_GUEST: Identity = { iss: "dev", sub: "guest", name: "ゲスト" };
+/** 招待から来たときは、招待のIDだけを控える（トークンは保存しない） */
+async function startLogin(env: Env, data: { to: string; invite?: string }): Promise<Response> {
   const t = { state: token(), nonce: oidc.randomNonce(), verifier: oidc.randomPKCECodeVerifier() };
   const bind = token();
   let url: string;
@@ -95,7 +102,7 @@ export async function login(env: Env, request: Request): Promise<Response> {
     console.error("wagaya discovery failed", (e as Error).message);
     return page("ログインできません", "<p>Wagaya Auth に接続できません。しばらくしてからお試しください。</p>", 503);
   }
-  await env.DB.prepare("INSERT INTO login_states (id_hash, data, expires_at) VALUES (?,?,?)").bind(await sha256(bind), JSON.stringify({ ...t, to }), Date.now() + 600_000).run();
+  await env.DB.prepare("INSERT INTO login_states (id_hash, data, expires_at) VALUES (?,?,?)").bind(await sha256(bind), JSON.stringify({ ...t, ...data }), Date.now() + 600_000).run();
   const h = new Headers();
   h.append("set-cookie", setCookie(env, "login", bind, 600));
   return redirect(url, h);
@@ -119,8 +126,42 @@ export async function loginCallback(env: Env, request: Request): Promise<Respons
     console.warn("login failed", (e as Error).name, (e as Error).message);
     return page("ログインできませんでした", retry, 400);
   }
+  if (t.invite) return joinWith(env, t.invite, who);
   const user = await admit(env, who);
   return user ? startSession(env, user, t.to) : notInvited();
+}
+
+const badInvite = () => page("この招待は使えません", "<p>期限が切れたか、取り消されたか、既に使われています。招待した人に、新しいリンクを頼んでください。</p>", 410);
+async function joinWith(env: Env, inviteId: string, who: Identity): Promise<Response> {
+  try {
+    const r = await useInvite(env.DB, inviteId, who);
+    return startSession(env, (await userById(env, r.user_id))!, `/d/${r.database_id}`);
+  } catch (e) {
+    if (e instanceof AppError) return badInvite();
+    throw e;
+  }
+}
+/** 招待リンク。開いただけでは使わず、ボタンを押して初めて参加する */
+export async function invite(env: Env, request: Request, token: string): Promise<Response> {
+  const inv = await findInvite(env.DB, { token });
+  if (!inv) return badInvite();
+  const user = await currentUser(env, request);
+  if (request.method === "GET") {
+    const role = inv.role === "editor" ? "見ることと、編集すること" : "見ることと、自分だけの記録を付けること";
+    return page(`「${inv.name}」への招待`, `<p>参加すると、このデータベースを${role}ができます。</p><form method="post"><button>${user ? `${esc(user.name)}として参加する` : "Wagaya Auth でログインして参加する"}</button></form>${user ? "" : "<p><small>ログインに使うのは名前とIDだけです。メールアドレスは保存しません。</small></p>"}`);
+  }
+  if (request.method !== "POST") return new Response(null, { status: 405 });
+  if (request.headers.get("origin") !== env.APP_ORIGIN) return page("参加できませんでした", "<p>招待リンクを開き直してください。</p>", 403);
+  if (user) {
+    try {
+      const r = await useInvite(env.DB, inv.id, user);
+      return redirect(`/d/${r.database_id}`);
+    } catch (e) {
+      if (e instanceof AppError) return badInvite();
+      throw e;
+    }
+  }
+  return devLogin(env, request) ? joinWith(env, inv.id, DEV_GUEST) : startLogin(env, { to: "/", invite: inv.id });
 }
 
 export async function logout(env: Env, request: Request): Promise<Response> {

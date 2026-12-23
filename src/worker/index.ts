@@ -2,7 +2,7 @@ import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { AppError, invalid, requireRole, type Ctx, type Row } from "../core/base";
 import { OPS, saveImage } from "../core/ops";
 import { exportData, exportZip, importData } from "../core/portable";
-import { authorize, currentUser, login, loginCallback, logout, oauthCallback, SCOPES, type McpProps, type WorkerEnv } from "./auth";
+import { authorize, currentUser, invite, login, loginCallback, logout, oauthCallback, SCOPES, type McpProps, type WorkerEnv } from "./auth";
 import { mcpHandler } from "./mcp";
 import { SERVICE } from "./pages";
 
@@ -14,6 +14,8 @@ async function app(request: Request, env: WorkerEnv): Promise<Response> {
   const path = url.pathname;
   if (path === "/authorize") return authorize(env, request);
   if (path === "/oauth/callback" && request.method === "GET") return oauthCallback(env, request);
+  const inv = /^\/invite\/([0-9a-f]{64})$/.exec(path);
+  if (inv) return invite(env, request, inv[1]);
   if (path === "/auth/login" && request.method === "GET") return login(env, request);
   if (path === "/auth/callback" && request.method === "GET") return loginCallback(env, request);
 
@@ -31,7 +33,7 @@ async function app(request: Request, env: WorkerEnv): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
   const asset = await env.ASSETS.fetch(request);
   const res = new Response(asset.body, asset);
-  res.headers.set("content-security-policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.headers.set("content-security-policy", "default-src 'self'; img-src 'self' data: blob: https://cyberjapandata.gsi.go.jp; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
   return res;
@@ -132,6 +134,9 @@ export async function nightly(env: WorkerEnv): Promise<void> {
       console.error("backup failed", id, e);
     }
   }
+  // 個人の記録は、共有データの書き出しとは別のファイルにする（復旧のときだけ使い、画面やMCPからは読めない）
+  const notes = await env.DB.prepare("SELECT * FROM user_notes").all<Row>();
+  if (notes.results.length) await env.FILES.put(`backups/${day(0)}/user_notes.json`, JSON.stringify(notes.results), { httpMetadata: { contentType: "application/json" } });
   const old = await env.FILES.list({ prefix: "backups/" });
   const drop = old.objects.map((o) => o.key).filter((k) => k.split("/")[1] < day(60));
   if (drop.length) await env.FILES.delete(drop);

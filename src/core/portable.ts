@@ -1,7 +1,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { AppError, invalid, newId, now, type Ctx, type Row } from "./base";
+import { safeDesign, safeTheme } from "./design";
 import { imageType } from "./fetch";
-import { TYPES, FIELD_TYPES, isEmpty, type FieldType } from "./fieldtypes";
+import { TYPES, FIELD_TYPES, isEmpty, parseDate, type FieldType } from "./fieldtypes";
 import { normalize } from "../shared/text";
 
 export const FORMAT = "database-builder";
@@ -21,10 +22,11 @@ type Name = keyof typeof TABLES;
 const JSON_COLS = new Set(["config", "aliases", "props", "pins", "origins"]);
 const SOFT = new Set<Name>(["tables", "relation_types", "fields", "records", "relations", "views"]);
 
-export async function exportData(db: D1Database, databaseId: string): Promise<Row> {
+/** userId を渡すと、その人自身の個人の記録だけを含める。ほかの人の記録は決して含めない */
+export async function exportData(db: D1Database, databaseId: string, userId?: string): Promise<Row> {
   const names = Object.keys(TABLES) as Name[];
   const res = await db.batch<Row>([
-    db.prepare("SELECT name, description, theme, settings FROM databases WHERE id = ?").bind(databaseId),
+    db.prepare("SELECT name, description, theme, settings, design FROM databases WHERE id = ?").bind(databaseId),
     ...names.map((n) =>
       n === "source_snapshots"
         ? db.prepare("SELECT p.* FROM source_snapshots p JOIN sources s ON s.id = p.source_id WHERE s.database_id = ?").bind(databaseId)
@@ -32,7 +34,7 @@ export async function exportData(db: D1Database, databaseId: string): Promise<Ro
     ),
   ]);
   const d = res[0].results[0];
-  const out: Row = { format: FORMAT, version: 1, exported_at: now(), database: { ...d, theme: JSON.parse(d.theme), settings: JSON.parse(d.settings) } };
+  const out: Row = { format: FORMAT, version: 1, exported_at: now(), database: { ...d, theme: JSON.parse(d.theme), settings: JSON.parse(d.settings), design: JSON.parse(d.design) } };
   names.forEach((n, i) => {
     out[n] = res[i + 1].results.map((r) => Object.fromEntries([["id", r.id], ...TABLES[n].map((c) => [c, JSON_COLS.has(c) ? JSON.parse(r[c]) : r[c]])]));
   });
@@ -50,11 +52,16 @@ export async function exportData(db: D1Database, databaseId: string): Promise<Ro
   const f = new Set(out.fields.map((x: Row) => x.id));
   for (const r of [...out.records, ...out.relations]) r.props = Object.fromEntries(Object.entries(r.props).filter(([k]) => f.has(k)));
   for (const r of out.records) r.pins = r.pins.filter((p: Row) => rec.has(p.to));
+  if (userId) {
+    const { results } = await db.prepare("SELECT record_id, rating, dates, memo, updated_at FROM user_notes WHERE database_id = ? AND user_id = ?").bind(databaseId, userId).all<Row>();
+    const mine = results.filter((x) => rec.has(x.record_id)).map((x) => ({ ...x, dates: JSON.parse(x.dates) }));
+    if (mine.length) out.my_notes = mine;
+  }
   return out;
 }
 
 export async function exportZip(ctx: Ctx, databaseId: string): Promise<Uint8Array<ArrayBuffer>> {
-  const data = await exportData(ctx.env.DB, databaseId);
+  const data = await exportData(ctx.env.DB, databaseId, ctx.user.id);
   if (data.assets.reduce((n: number, a: Row) => n + a.size, 0) > 60_000_000) throw new AppError("too_large", "画像の合計が60MBを超えるため、まとめて書き出せません");
   const files: Record<string, [Uint8Array, { level: 0 | 6 }]> = { "data.json": [strToU8(JSON.stringify(data, null, 1)), { level: 6 }] };
   for (const a of data.assets) {
@@ -130,7 +137,7 @@ export async function importData(ctx: Ctx, bytes: Uint8Array | Row, name?: strin
 
   const db = ctx.env.DB;
   const stmts = [
-    db.prepare("INSERT INTO databases (id, name, description, theme, settings, created_at) VALUES (?,?,?,?,?,?)").bind(id, String(name || d.database?.name || "読み込んだデータベース").slice(0, 100), String(d.database?.description ?? ""), JSON.stringify(d.database?.theme ?? {}), JSON.stringify(d.database?.settings ?? {}), at),
+    db.prepare("INSERT INTO databases (id, name, description, theme, settings, design, created_at) VALUES (?,?,?,?,?,?,?)").bind(id, String(name || d.database?.name || "読み込んだデータベース").slice(0, 100), String(d.database?.description ?? ""), JSON.stringify(safeTheme(d.database?.theme)), JSON.stringify(d.database?.settings ?? {}), JSON.stringify(safeDesign(d.database?.design)), at),
     db.prepare("INSERT INTO members (database_id, user_id, role) VALUES (?,?,'owner')").bind(id, ctx.user.id),
     db.prepare("INSERT INTO change_sets (id, database_id, user_id, mcp_connection_id, actor, via, summary, created_at) VALUES (?,?,?,?,?,?,?,?)").bind(cs, id, ctx.user.id, ctx.connectionId ?? null, "import", ctx.via, "書き出したデータの読み込み", at),
   ];
@@ -149,6 +156,12 @@ export async function importData(ctx: Ctx, bytes: Uint8Array | Row, name?: strin
       };
       stmts.push(db.prepare(sql).bind(...cols.map(val)));
     }
+  }
+  for (const n of Array.isArray(d.my_notes) ? d.my_notes : []) {
+    need(recs.has(n.record_id), "個人の記録");
+    const rating = Number.isInteger(n.rating) && n.rating >= 1 && n.rating <= 5 ? n.rating : null;
+    const dates = (Array.isArray(n.dates) ? n.dates : []).slice(0, 200).map((x: unknown) => parseDate(x).value);
+    stmts.push(db.prepare("INSERT OR REPLACE INTO user_notes (user_id, record_id, database_id, rating, dates, memo, updated_at) VALUES (?,?,?,?,?,?,?)").bind(ctx.user.id, n.record_id, id, rating, JSON.stringify(dates), String(n.memo ?? "").slice(0, 20_000), at));
   }
   const missing: string[] = [];
   for (const a of d.assets ?? []) {

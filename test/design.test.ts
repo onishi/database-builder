@@ -1,0 +1,235 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import type { Ctx, Row } from "../src/core/base";
+import { asAi, env, makeCtx, mcu, run, setup } from "./helpers";
+
+beforeAll(setup);
+
+/** 作品 ← クレジット → 人物・役 の、中間テーブルがある題材 */
+async function sample(): Promise<{ c: Ctx; ai: Ctx; db: string; id: Record<string, string>; view: string }> {
+  const c = await makeCtx();
+  const db = await mcu(c);
+  await run(c, "update_schema", { database_id: db, operations: [
+    { op: "add_field", table: "casts", key: "job", name: "役職", type: "select", config: { options: ["監督", "出演"] } },
+    { op: "add_field", table: "casts", key: "role_name", name: "役名", type: "text" },
+    { op: "add_field", table: "works", key: "arc", name: "章", type: "select", config: { options: ["第1章", "第2章"] } },
+    { op: "add_field", table: "works", key: "secret", name: "犯人", type: "text", config: { spoiler: true } },
+    { op: "add_field", table: "works", key: "old_id", name: "元ID", type: "text" },
+    { op: "add_field", table: "works", key: "twist", name: "どんでん返し", type: "select", config: { options: ["あり", "なし"], spoiler: true } },
+    { op: "add_table", key: "series", name: "シリーズ" },
+    { op: "add_relation", key: "members", name: "シリーズ作品", inverse_name: "シリーズ", from: "series", to: "works", ordered: true, fields: [{ key: "place", name: "位置づけ", type: "select", config: { options: ["本編", "関連作"] } }] },
+    { op: "add_relation", key: "appears", name: "登場作品", inverse_name: "登場キャラクター", from: "chars", to: "works" },
+  ] });
+  const cast = (job: string, w: string, p: string, ch?: string, role?: string) => ({ table: "casts", values: { job, ...(role ? { role_name: role } : {}) }, links: [{ relation: "cast_work", to: w }, { relation: "cast_person", to: p }, ...(ch ? [{ relation: "cast_char", to: ch }] : [])] });
+  const r = await run(c, "write_records", { database_id: db, records: [
+    { ref: "w1", table: "works", title: "一作目", body: "はじまり。", values: { released: "2008-05-02", arc: "第1章", secret: "執事だった", old_id: "W1", twist: "あり" } },
+    { ref: "w2", table: "works", title: "二作目", values: { released: "2010", arc: "第1章" } },
+    { ref: "w3", table: "works", title: "三作目", values: { released: "2099-01-01", arc: "第2章" } },
+    { ref: "p1", table: "people", title: "監督さん" }, { ref: "p2", table: "people", title: "俳優A" }, { ref: "p3", table: "people", title: "俳優B" },
+    { ref: "c1", table: "chars", title: "主役", links: [{ relation: "appears", to: "w1" }, { relation: "appears", to: "w2" }, { relation: "appears", to: "w3" }] },
+    { ref: "c2", table: "chars", title: "相棒", links: [{ relation: "appears", to: "w1" }, { relation: "appears", to: "w2" }] },
+    { ref: "c3", table: "chars", title: "敵役", links: [{ relation: "appears", to: "w1" }] },
+    cast("監督", "w1", "p1"), cast("出演", "w1", "p2", "c1"), cast("出演", "w2", "p2", "c1"), cast("出演", "w1", "p3", undefined, "通行人"),
+    { ref: "s1", table: "series", title: "本シリーズ", links: [{ relation: "members", to: "w1", position: 1, values: { place: "本編" } }, { relation: "members", to: "w3", position: 2, values: { place: "関連作" } }, { relation: "members", to: "w2", position: 3, values: { place: "本編" } }] },
+  ] });
+  const id = Object.fromEntries(r.records.filter((x: Row) => x.ref).map((x: Row) => [x.ref, x.id]));
+  const v = await run(c, "update_views", { database_id: db, save: [{ table: "works", name: "公開順", kind: "shelf", config: { sort: [{ field: "released" }], size: "登場キャラクター", controls: { filters: ["章"], sorts: [{ label: "人数順", sort: [{ field: "登場キャラクター", dir: "desc" }] }] } } }] });
+  return { c, ai: asAi(c), db, id, view: v.views[0].id };
+}
+const WORK_PAGE = {
+  color: "章", header: ["公開日"], hidden: ["元ID"],
+  main: [
+    { type: "links", title: "配役", path: ["出演者", "キャラクター"], with: ["人物"], where: [{ by: "役職", in: ["出演"] }], fallback: "役名" },
+    { type: "links", title: "並び", path: ["シリーズ", "シリーズ作品"], group_by: "via", as: "tiles", number: { by: "位置づけ", in: ["本編"] } },
+  ],
+  side: [{ type: "links", title: "監督", path: ["出演者", "人物"], where: [{ by: "役職", in: ["監督"] }], as: "inline" }, { type: "neighbors", views: ["公開順"] }],
+};
+const CHAR_PAGE = { main: [
+  { type: "links", title: "共演", path: ["登場作品", "登場キャラクター"], show_count: true, sort: { by: "count", dir: "desc" } },
+  { type: "links", title: "時期", path: ["登場作品"], as: "strip", strip_view: "公開順" },
+] };
+const block = (m: Row, title: string): Row => [...m.main, ...m.side, ...m.bottom].find((x: Row) => x.title === title);
+const load = (c: Ctx, db: string, page: Row) => run(c, "load_page", { database_id: db, ...page });
+
+describe("詳細ページの組み立て", () => {
+  it("中間のレコードを飛ばし、演じた人を添えて並べる", async () => {
+    const { ai, c, db, id } = await sample();
+    await run(ai, "update_design", { database_id: db, colors: [{ field: "作品.章", options: { 第1章: "#c0392b" } }], pages: [{ table: "作品", page: WORK_PAGE }, { table: "キャラクター", page: CHAR_PAGE }] });
+    const m = await load(c, db, { page: "record", record_id: id.w1 });
+    expect(m.color).toBe("#c0392b");
+    expect(m.header.map((x: Row) => x.v)).toEqual(["2008-05-02"]);
+    const cast = block(m, "配役").groups[0].items;
+    expect(cast.map((x: Row) => x.title).sort()).toEqual(["主役", "通行人"]);
+    expect(cast.find((x: Row) => x.title === "主役").cells[0].items[0].title).toBe("俳優A");
+    expect(block(m, "監督").groups[0].items.map((x: Row) => x.title)).toEqual(["監督さん"]);
+    // 番号は本編だけに付き、今のページに印が付く
+    expect(block(m, "並び").groups[0]).toMatchObject({ label: "本シリーズ", items: [{ title: "一作目", no: 1, current: true }, { title: "三作目" }, { title: "二作目", no: 2 }] });
+    expect(m.side.find((x: Row) => x.type === "neighbors").rows[0]).toMatchObject({ no: 1, total: 3, prev: null, next: { title: "二作目" } });
+    // 元IDは消え、配置していない項目は残る
+    const shown = JSON.stringify([m.main, m.side, m.bottom]);
+    expect(shown).not.toContain("W1");
+    expect(shown).toContain("犯人");
+  });
+  it("共演の回数と、出ている時期の帯を数える", async () => {
+    const { c, db, id } = await sample();
+    await run(c, "update_design", { database_id: db, pages: [{ table: "キャラクター", page: CHAR_PAGE }] });
+    const m = await load(c, db, { page: "record", record_id: id.c1 });
+    expect(block(m, "共演").groups[0].items.map((x: Row) => [x.title, x.count])).toEqual([["相棒", 2], ["敵役", 1]]);
+    const m2 = await load(c, db, { page: "record", record_id: id.c2 });
+    expect(block(m2, "時期").strip.map((x: Row) => x.on)).toEqual([true, true, false]);
+  });
+  it("名前を変えても、項目を消しても壊れない", async () => {
+    const { c, db, id } = await sample();
+    await run(c, "update_design", { database_id: db, pages: [{ table: "作品", page: WORK_PAGE }], colors: [{ field: "作品.章", options: { 第1章: "#c0392b" } }] });
+    const s = await run(c, "get_schema", { database_id: db });
+    const casts = s.tables.find((t: Row) => t.key === "casts");
+    const job = casts.fields.find((f: Row) => f.key === "job");
+    await run(c, "update_schema", { database_id: db, operations: [
+      { op: "update_field", field: job.id, key: "work", name: "仕事", config: { options: [{ id: job.config.options[0].id, name: "演出" }, job.config.options[1]] } },
+      { op: "update_relation", relation: "cast_person", key: "who", name: "誰" }, { op: "update_table", table: "works", key: "titles", name: "タイトル" },
+    ] });
+    const m = await load(c, db, { page: "record", record_id: id.w1 });
+    expect(block(m, "監督").groups[0].items[0].title).toBe("監督さん");
+    const d = await run(c, "get_design", { database_id: db });
+    const page = d.design.pages[0];
+    expect(page.table).toBe("titles");
+    expect(page.page.side[0]).toMatchObject({ path: ["出演者", "誰"], where: [{ by: "work", in: ["演出"] }] });
+    // 表示された設定は、そのまま保存し直せる
+    await run(c, "update_design", { database_id: db, ...d.design });
+    // 使っていたものを消すと、その部品だけが外れる
+    await run(c, "delete_schema_items", { database_id: db, ids: [job.id] });
+    const after = await load(c, db, { page: "record", record_id: id.w1 });
+    expect(block(after, "監督")).toBeUndefined();
+    expect(block(after, "並び")).toBeTruthy();
+    expect((await run(c, "get_design", { database_id: db })).problems.length).toBeGreaterThan(0);
+  });
+  it("設定がなくても、すべての項目が標準の場所に出る", async () => {
+    const { c, db, id } = await sample();
+    const m = await load(c, db, { page: "record", record_id: id.w1 });
+    expect(m.main.map((x: Row) => x.type)).toEqual(["body"]);
+    expect(m.side.find((x: Row) => x.type === "fields").cells.map((x: Row) => x.label)).toContain("元ID");
+    expect(m.bottom.filter((x: Row) => x.type === "links").map((x: Row) => x.title)).toEqual(["出演者", "シリーズ", "登場キャラクター"]);
+  });
+});
+
+describe("設定の安全", () => {
+  it("ない項目、危ない値、ネタバレの項目を受け付けない", async () => {
+    const { ai, db } = await sample();
+    const page = (p: Row) => run(ai, "update_design", { database_id: db, pages: [{ table: "作品", page: p }] });
+    await expect(page({ color: "ない項目" })).rejects.toThrow("使えるもの");
+    await expect(page({ color: "どんでん返し" })).rejects.toThrow("ネタバレ");
+    await expect(page({ main: [{ type: "links", path: ["ない"] }] })).rejects.toThrow("リレーション「ない」");
+    await expect(page({ side: [{ type: "links", path: ["出演者", "人物"], where: [{ by: "役職", in: ["社長"] }] }] })).rejects.toThrow("社長");
+    await expect(page({ main: [{ type: "html", html: "<script>" }] })).rejects.toThrow();
+    await expect(run(ai, "update_design", { database_id: db, theme: { accent: "red;background:url(//evil)" } })).rejects.toThrow();
+    await expect(run(ai, "update_design", { database_id: db, colors: [{ field: "作品.章", options: { 第1章: "url(x)" } }] })).rejects.toThrow();
+    await expect(run(ai, "update_views", { database_id: db, save: [{ table: "作品", name: "x", kind: "tiles", config: { group_by: "どんでん返し" } }] })).rejects.toThrow("ネタバレ");
+    await expect(run({ ...ai, scopes: new Set(["read"]) }, "update_design", { database_id: db, theme: {} })).rejects.toThrow("権限");
+  });
+  it("トップの文章からHTMLを取り除く", async () => {
+    const { c, db, id } = await sample();
+    await run(c, "update_design", { database_id: db, top: [{ type: "text", text: "<img src=x onerror=alert(1)> 一作目と[x](javascript:alert(1))" }] });
+    const h = (await load(c, db, { page: "top" })).blocks[0].html;
+    expect(h).not.toMatch(/<img|href="javascript/);
+    expect(h).toContain(id.w1);
+  });
+  it("AIに見せる文章に、ネタバレの値を出さない", async () => {
+    const { ai, db, id } = await sample();
+    const t = (await run(ai, "preview_page", { database_id: db, page: "record", record_id: id.w1 })).text;
+    expect(t).toContain("犯人：〔ネタバレ〕");
+    expect(t).not.toContain("執事だった");
+    await run(ai, "update_views", { database_id: db, save: [{ table: "作品", name: "犯人一覧", kind: "table", config: { fields: ["犯人"] } }] });
+    expect((await run(ai, "preview_page", { database_id: db, page: "view", view: "犯人一覧" })).text).not.toContain("執事だった");
+  });
+  it("別の人のデータベースの設定は、読むことも変えることもできない", async () => {
+    const { db } = await sample();
+    const other = await makeCtx();
+    for (const [n, i] of [["get_design", {}], ["update_design", { theme: {} }], ["preview_page", { page: "top" }], ["load_page", { page: "top" }]] as const) await expect(run(other, n, { database_id: db, ...i })).rejects.toThrow("見つかりません");
+  });
+});
+
+describe("履歴と書き出し", () => {
+  it("見せ方だけを部分ごとに取り消せ、データは変わらない", async () => {
+    const { ai, db, id } = await sample();
+    const w = { ...ai, scopes: new Set(["read", "write"] as const) };
+    const a = await run(w, "update_design", { database_id: db, pages: [{ table: "作品", page: WORK_PAGE }], theme: { accent: "#aa0000" } });
+    await run(w, "update_design", { database_id: db, menu: [{ table: "作品", label: "映画" }] });
+    await run(w, "write_records", { database_id: db, records: [{ id: id.w2, summary: "後から" }], user_directed: true });
+    await run(w, "revert_changes", { database_id: db, change_set_id: a.change_set_id });
+    const d = (await run(w, "get_design", { database_id: db })).design;
+    expect(d.pages).toBeUndefined();
+    expect(d.theme).toEqual({});
+    expect(d.menu).toEqual([{ table: "works", label: "映画" }]);
+    expect((await run(w, "get_records", { database_id: db, ids: [id.w2] })).records[0].summary).toBe("後から");
+    const h = await run(w, "list_changes", { database_id: db, change_set_id: a.change_set_id });
+    expect(h.changes[0].fields.map((f: Row) => f.label)).toContain("ページの構成（作品）");
+  });
+  it("dry_runでは保存せず、警告を返す", async () => {
+    const { ai, db } = await sample();
+    const r = await run(ai, "update_design", { database_id: db, dry_run: true, theme: { heading: "#ffff00", paper: "#222222" }, top: [{ type: "recent", view: "公開順", date: "公開日", when: "future" }], colors: [{ field: "作品.章", options: { 第1章: "#aa0000", 第2章: "#aa0505" } }] });
+    expect(r.warnings.map((w: Row) => w.message).join()).toMatch(/地の色.*見分けにくい/s);
+    expect((await run(ai, "get_design", { database_id: db })).design).toEqual({ theme: {} });
+  });
+  it("書き出しから作ったデータベースでも、同じ見せ方になる", async () => {
+    const { c, db, view } = await sample();
+    await run(c, "update_design", { database_id: db, pages: [{ table: "作品", page: WORK_PAGE }], top: [{ type: "view", view }], colors: [{ field: "作品.章", options: { 第1章: "#c0392b" } }] });
+    const data = await run(c, "export_database", { database_id: db });
+    const n = await run(c, "import_database", { data });
+    const w = (await run(c, "search_records", { database_id: n.database_id, query: "一作目", table: "作品" })).records[0];
+    const m = await load(c, n.database_id, { page: "record", record_id: w.id });
+    expect(m.color).toBe("#c0392b");
+    expect(block(m, "監督").groups[0].items[0].title).toBe("監督さん");
+    expect((await load(c, n.database_id, { page: "top" })).blocks[0].items).toHaveLength(3);
+    // 書き換えられたファイルの、危ない設定は捨てる
+    data.database.design.top = [{ type: "html", html: "<script>" }];
+    data.database.theme = { accent: "url(//evil)", font: "serif" };
+    const e = await run(c, "import_database", { data });
+    const d = (await run(c, "get_design", { database_id: e.database_id })).design;
+    expect(d.top).toBeUndefined();
+    expect(d.theme).toEqual({ font: "serif" });
+  });
+});
+
+describe("一覧とトップ", () => {
+  it("棚の高さ、読者の絞り込みと並び順", async () => {
+    const { c, db, view } = await sample();
+    const m = await load(c, db, { page: "view", table: "作品", view });
+    expect(m.items.map((x: Row) => [x.title, x.size])).toEqual([["一作目", 3], ["二作目", 2], ["三作目", 1]]);
+    const f = m.controls.filters[0];
+    const picked = await load(c, db, { page: "view", table: "作品", view, choose: { [f.key]: f.options[1].value } });
+    expect(picked.items.map((x: Row) => x.title)).toEqual(["三作目"]);
+    const by = await load(c, db, { page: "view", table: "作品", view, order: 0 });
+    expect(by.items[0].title).toBe("一作目");
+    expect((await load(c, db, { page: "view", table: "作品", view, choose: { どんでん返し: "あり" } })).total).toBe(3); // ネタバレの項目では絞れない
+  });
+  it("年ごとの行、シリーズごとの行、年表", async () => {
+    const { c, db } = await sample();
+    await run(c, "update_views", { database_id: db, save: [
+      { table: "作品", name: "年", kind: "rows", config: { group_by: "公開日", sort: [{ field: "公開日", dir: "desc" }] } },
+      { table: "シリーズ", name: "列", kind: "rows", config: { items: { path: "シリーズ作品", number: { by: "位置づけ", in: ["本編"] } } } },
+      { table: "作品", name: "年表", kind: "timeline", config: { group_by: "章", time: "公開日" } } ] });
+    expect((await load(c, db, { page: "view", view: "年" })).items.map((x: Row) => x.group)).toEqual(["2099年", "2010年", "2008年"]);
+    expect((await load(c, db, { page: "view", view: "列" })).items[0].children.map((x: Row) => x.no)).toEqual([1, undefined, 2]);
+    expect((await load(c, db, { page: "view", view: "年表" })).items.map((x: Row) => x.group)).toEqual(["第1章", "第1章", "第2章"]);
+    await expect(run(c, "update_views", { database_id: db, save: [{ table: "作品", name: "x", kind: "rows", config: {} }] })).rejects.toThrow("group_by");
+  });
+  it("トップの部品と、メニュー", async () => {
+    const { c, db, id } = await sample();
+    await run(c, "update_design", { database_id: db, menu: [{ table: "作品" }, { record: id.c1, label: "主役の紹介" }], top: [
+      { type: "recent", view: "公開順", date: "公開日", when: "past" }, { type: "recent", view: "公開順", date: "公開日", when: "future" },
+      { type: "ranking", view: "公開順", by: "登場キャラクター", limit: 2 }, { type: "choices", table: "作品", field: "章" }, { type: "tables" }] });
+    const [past, future, rank, choices, tables] = (await load(c, db, { page: "top" })).blocks;
+    expect(past.items.map((x: Row) => x.title)).toEqual(["二作目", "一作目"]);
+    expect(future.items.map((x: Row) => x.title)).toEqual(["三作目"]);
+    expect(rank.items.map((x: Row) => x.count)).toEqual([3, 2]);
+    expect(choices.items.map((x: Row) => [x.name, x.count])).toEqual([["第1章", 2], ["第2章", 1]]);
+    expect(tables.items.map((x: Row) => x.label)).toEqual(["作品", "主役の紹介"]);
+  });
+  it("保存する前の設定を、そのままプレビューできる", async () => {
+    const { c, db, id } = await sample();
+    const m = await load(c, db, { page: "record", record_id: id.w1, draft: { design: { pages: [{ table: "作品", page: WORK_PAGE }] } } });
+    expect(block(m, "監督")).toBeTruthy();
+    const v = await load(c, db, { page: "view", table: "作品", draft: { view: { kind: "tiles", config: { numbered: true } } } });
+    expect(v.items.map((x: Row) => x.no)).toEqual([1, 2, 3]);
+    expect((await env.DB.prepare("SELECT design FROM databases WHERE id = ?").bind(db).first<Row>())!.design).toBe("{}");
+  });
+});

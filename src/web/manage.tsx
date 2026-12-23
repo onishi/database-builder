@@ -1,10 +1,7 @@
-import { useState, type ReactNode } from "react";
-import { A, navigate, op, relationsFor, State, tableOf, TYPE_NAMES, useAct, useDb, useLoad, when, type Row } from "./lib";
-import { defaultColumns } from "./view";
+import { useState } from "react";
+import { A, Dialog, navigate, op, relationsFor, State, tableOf, TYPE_NAMES, useAct, useDb, useLoad, useToast, when, type Row } from "./lib";
+import { KINDS, Many, ViewOptions, ViewPreview } from "./design";
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  return <dialog ref={(e) => { if (e && !e.open) e.showModal(); }} onClose={onClose}><header><h2>{title}</h2><button type="button" aria-label="閉じる" onClick={onClose}>×</button></header>{children}</dialog>;
-}
 const Check = ({ label, v, set, hint }: { label: string; v: boolean; set: (b: boolean) => void; hint?: string }) => <label className="check"><input type="checkbox" checked={v} onChange={(e) => set(e.target.checked)} />{label}{hint && <small>{hint}</small>}</label>;
 const Text = ({ label, v, set, hint, ...p }: { label: string; v: string; set: (s: string) => void; hint?: string; required?: boolean; placeholder?: string; autoFocus?: boolean }) => <label className="stack">{label}<input value={v} onChange={(e) => set(e.target.value)} {...p} />{hint && <small>{hint}</small>}</label>;
 
@@ -91,22 +88,26 @@ function RelationDialog({ r, close, save, del }: { r?: Row; close: () => void; s
 export function ViewsPage() {
   const db = useDb();
   const { act } = useAct();
+  const s = useLoad(() => op("get_design", { database_id: db.id }), [db.id, db.schema]);
   const [e, setE] = useState<Row | null>(null);
   const t = e && tableOf(db.schema, e.table_id);
-  const columns = (x: Row) => [...x.fields.map((f: Row) => [f.key, f.name]), ...relationsFor(db.schema, x).map((r) => [r.dir === "out" ? r.rel.key : r.label, r.label])] as [string, string][];
-  const cfg = (p: Row) => setE({ ...e, config: { ...e!.config, ...p } });
+  const columns = (x: Row) => [...x.fields.map((f: Row) => [f.id, f.name]), ...relationsFor(db.schema, x).map((r) => [`${r.rel.id}:${r.dir}`, r.label])] as [string, string][];
+  const cfg = (p: Row) => setE({ ...e, config: JSON.parse(JSON.stringify({ ...e!.config, ...p })) });
+  const clean = (c: Row) => ({ ...c, filters: c.filters?.filter((f: Row) => f.field && (["empty", "not_empty"].includes(f.op) || (f.value ?? "") !== "")) });
+  const first = (x: Row) => columns(x).slice(0, 3).map(([k]) => k);
+  const shift = (list: Row[], i: number) => { const ids = list.map((x) => x.id); [ids[i], ids[i - 1]] = [ids[i - 1], ids[i]]; void act("update_views", { database_id: db.id, order: ids }, { done: "並べ替えました", after: db.reload }); };
   return (
-    <div><div className="bar"><h1>見せ方</h1>{db.schema.tables.length > 0 && <button className="primary" onClick={() => setE({ table_id: db.schema.tables[0].id, name: "", kind: "card", config: { fields: defaultColumns(db.schema, db.schema.tables[0]).slice(0, 3) } })}>ビューを追加</button>}</div>
+    <div><div className="bar"><h1>一覧の見せ方</h1><A className="btn" href={`/d/${db.id}/edit/design`}>色、トップ、詳細ページ</A>{db.schema.tables.length > 0 && <button className="primary" onClick={() => setE({ table_id: db.schema.tables[0].id, name: "", kind: "card", config: { fields: first(db.schema.tables[0]) } })}>ビューを追加</button>}</div>
       <p>テーブルごとの見せ方を保存します。最初のビューが、閲覧画面で最初に開きます。</p>
-      <table className="grid"><tbody>{db.schema.views.map((v: Row) => <tr key={v.id}><th scope="row"><button className="link" onClick={() => setE(structuredClone(v))}>{v.name}</button></th><td>{tableOf(db.schema, v.table)?.name}</td><td>{v.kind === "card" ? "カード" : "表"}</td><td className="act"><A href={`/d/${db.id}/t/${encodeURIComponent(v.table)}?v=${v.id}`}>見る</A></td></tr>)}</tbody></table>
-      {e && t && <Dialog title={e.id ? "ビューの設定" : "ビューを追加"} onClose={() => setE(null)}><form onSubmit={async (ev) => { ev.preventDefault(); if (await act("update_views", { database_id: db.id, save: [{ id: e.id, table: t.id, name: e.name, kind: e.kind, config: { ...e.config, filters: (e.config.filters ?? []).filter((f: Row) => f.field) } }] }, { done: "見せ方を保存しました", after: db.reload })) setE(null); }}>
+      <State s={s}>{db.schema.tables.map((x: Row) => { const vs = (s.data?.views ?? []).filter((v: Row) => v.table === x.key); return vs.length > 0 && <section key={x.id} className="panel"><h2>{x.name}</h2><table className="grid"><tbody>{vs.map((v: Row, i: number) => <tr key={v.id}><th scope="row"><button className="link" onClick={() => setE({ id: v.id, table_id: x.id, name: v.name, kind: v.kind, config: structuredClone(v.raw) })}>{v.name}</button></th><td>{KINDS.find(([k]) => k === v.kind)?.[1]}</td><td className="act"><button aria-label="上へ" disabled={!i} onClick={() => shift(vs, i)}>↑</button> <A href={`/d/${db.id}/t/${encodeURIComponent(v.table)}?v=${v.id}`}>見る</A></td></tr>)}</tbody></table></section>; })}</State>
+      {e && t && <Dialog title={e.id ? "ビューの設定" : "ビューを追加"} onClose={() => setE(null)}><form onSubmit={async (ev) => { ev.preventDefault(); if (await act("update_views", { database_id: db.id, save: [{ id: e.id, table: t.id, name: e.name, kind: e.kind, config: clean(e.config) }] }, { done: "見せ方を保存しました", after: db.reload })) setE(null); }}>
         <Text label="名前" required autoFocus v={e.name} set={(name) => setE({ ...e, name })} placeholder="公開順" />
-        <label className="stack">テーブル<select disabled={!!e.id} value={t.id} onChange={(x) => { const n = tableOf(db.schema, x.target.value)!; setE({ ...e, table_id: n.id, config: { fields: defaultColumns(db.schema, n).slice(0, 3) } }); }}>{db.schema.tables.map((x: Row) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-        <label className="stack">形<select value={e.kind} onChange={(x) => setE({ ...e, kind: x.target.value })}><option value="card">カード</option><option value="table">表</option></select></label>
-        <fieldset><legend>表示する項目</legend><div className="checks">{columns(t).map(([k, n]) => <label key={k}><input type="checkbox" checked={(e.config.fields ?? []).includes(k)} onChange={(x) => cfg({ fields: x.target.checked ? [...(e.config.fields ?? []), k] : e.config.fields.filter((y: string) => y !== k) })} />{n}</label>)}</div></fieldset>
-        <div className="row"><label className="stack">並べ替え<select value={e.config.sort?.[0]?.field ?? ""} onChange={(x) => cfg({ sort: x.target.value ? [{ field: x.target.value, dir: e.config.sort?.[0]?.dir ?? "asc" }] : undefined })}><option value="">名前</option><option value="updated_at">更新日時</option>{t.fields.filter((f: Row) => !["markdown", "image"].includes(f.type)).map((f: Row) => <option key={f.id} value={f.key}>{f.name}</option>)}</select></label>
-          <label className="stack">向き<select disabled={!e.config.sort} value={e.config.sort?.[0]?.dir ?? "asc"} onChange={(x) => cfg({ sort: [{ ...e.config.sort[0], dir: x.target.value }] })}><option value="asc">昇順</option><option value="desc">降順</option></select></label></div>
-        <fieldset><legend>絞り込み</legend>{(e.config.filters ?? []).map((f: Row, i: number) => { const up = (p: Row) => cfg({ filters: e.config.filters.map((y: Row, j: number) => (i === j ? { ...y, ...p } : y)) }); return <div className="row" key={i}><select aria-label="項目" value={f.field} onChange={(x) => up({ field: x.target.value })}><option value="">選ぶ</option>{t.fields.map((y: Row) => <option key={y.id} value={y.key}>{y.name}</option>)}</select><select aria-label="条件" value={f.op} onChange={(x) => up({ op: x.target.value })}>{[["eq", "が次と同じ"], ["neq", "が次と違う"], ["contains", "が次を含む"], ["gte", "が次以上"], ["lte", "が次以下"], ["empty", "が未入力"], ["not_empty", "が入力済み"]].map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>{!["empty", "not_empty"].includes(f.op) && <input aria-label="値" value={f.value ?? ""} onChange={(x) => up({ value: x.target.value })} />}<button type="button" onClick={() => cfg({ filters: e.config.filters.filter((_: Row, j: number) => i !== j) })}>外す</button></div>; })}<button type="button" onClick={() => cfg({ filters: [...(e.config.filters ?? []), { field: "", op: "eq", value: "" }] })}>＋ 条件</button></fieldset>
+        <label className="stack">テーブル<select disabled={!!e.id} value={t.id} onChange={(x) => { const n = tableOf(db.schema, x.target.value)!; setE({ ...e, table_id: n.id, config: { fields: first(n) } }); }}>{db.schema.tables.map((x: Row) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+        <label className="stack">形<select value={e.kind} onChange={(x) => setE({ ...e, kind: x.target.value })}>{KINDS.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
+        {["table", "card", "timeline"].includes(e.kind) && <Many label="表示する項目" v={e.config.fields} opts={columns(t)} set={(fields) => cfg({ fields })} />}
+        <ViewOptions t={t} kind={e.kind} c={e.config} up={cfg} />
+        <fieldset><legend>絞り込み</legend>{(e.config.filters ?? []).map((f: Row, i: number) => { const up = (p: Row) => cfg({ filters: e.config.filters.map((y: Row, j: number) => (i === j ? { ...y, ...p } : y)) }); const fd = t.fields.find((y: Row) => y.id === f.field); return <div className="row" key={i}><select aria-label="項目" value={f.field} onChange={(x) => up({ field: x.target.value, value: "" })}><option value="">選ぶ</option>{columns(t).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select><select aria-label="条件" value={f.op} onChange={(x) => up({ op: x.target.value })}>{[...(fd ? [["eq", "が次と同じ"], ["neq", "が次と違う"], ["contains", "が次を含む"], ["gte", "が次以上"], ["lte", "が次以下"]] : []), ["empty", "が未入力"], ["not_empty", "が入力済み"]].map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>{!["empty", "not_empty"].includes(f.op) && (fd?.config.options ? <select aria-label="値" value={f.value ?? ""} onChange={(x) => up({ value: x.target.value })}><option value="">選ぶ</option>{fd.config.options.map((o: Row) => <option key={o.id} value={o.id}>{o.name}</option>)}</select> : <input aria-label="値" value={f.value ?? ""} onChange={(x) => up({ value: x.target.value })} />)}<button type="button" onClick={() => cfg({ filters: e.config.filters.filter((_: Row, j: number) => i !== j) })}>外す</button></div>; })}<button type="button" onClick={() => cfg({ filters: [...(e.config.filters ?? []), { field: "", op: "eq", value: "" }] })}>＋ 条件</button></fieldset>
+        <ViewPreview t={t} name={e.name} kind={e.kind} config={clean(e.config)} />
         <footer>{e.id && <button type="button" className="danger" onClick={async () => { if (await act("update_views", { database_id: db.id, delete_ids: [e.id] }, { done: "ビューを削除しました", after: db.reload })) setE(null); }}>削除</button>}<button className="primary">保存</button></footer></form></Dialog>}
     </div>
   );
@@ -181,22 +182,52 @@ export function TrashPage() {
   const db = useDb();
   const { act } = useAct();
   const s = useLoad(() => op("list_trash", { database_id: db.id }), [db.id]);
-  return <div><h1>ごみ箱</h1><State s={s}>{!s.data?.items.length && <p className="empty">ごみ箱は空です。</p>}<table className="grid"><tbody>{s.data?.items.map((x: Row) => <tr key={x.id}><th scope="row">{x.name}</th><td>{TYPE[x.type]}{x.parent && `（${x.parent}）`}{x.merged_into && "・統合済み"}</td><td>{when(x.deleted_at)}</td><td className="act"><button onClick={() => act("restore_items", { database_id: db.id, ids: [x.id] }, { done: `「${x.name}」を戻しました`, after: async () => { await s.reload(); await db.reload(); } })}>戻す</button></td></tr>)}</tbody></table></State></div>;
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const owner = db.schema.role === "owner";
+  const pick = (id: string, on: boolean) => setSel((c) => { const n = new Set(c); if (on) n.add(id); else n.delete(id); return n; });
+  const purge = async () => {
+    const xs = s.data!.items.filter((x: Row) => sel.has(x.id));
+    if (!confirm(`${xs.slice(0, 5).map((x: Row) => `「${x.name}」`).join("")}${xs.length > 5 ? `ほか${xs.length - 5}件` : ""}を完全に削除しますか？\n\n履歴、出典、参加者それぞれの記録、使われなくなった画像も消えます。テーブルを消すと、中のレコードもすべて消えます。元には戻せません。`)) return;
+    if (await act("purge_items", { database_id: db.id, ids: xs.slice(0, 200).map((x: Row) => x.id) }, { done: "完全に削除しました", after: async () => { await s.reload(); await db.reload(); } })) setSel(new Set());
+  };
+  return <div><div className="bar"><h1>ごみ箱</h1>{sel.size > 0 && <button className="danger" onClick={purge}>{sel.size}件を完全に削除</button>}</div>{owner && !!s.data?.items.length && <p className="hint">完全に削除しても、復旧用の控えには最大60日残ります。</p>}<State s={s}>{!s.data?.items.length && <p className="empty">ごみ箱は空です。</p>}<table className="grid"><tbody>{s.data?.items.map((x: Row) => <tr key={x.id}>{owner && <td><input type="checkbox" aria-label={`${x.name}を選ぶ`} checked={sel.has(x.id)} onChange={(e) => pick(x.id, e.target.checked)} /></td>}<th scope="row">{x.name}</th><td>{TYPE[x.type]}{x.parent && `（${x.parent}）`}{x.merged_into && "・統合済み"}</td><td>{when(x.deleted_at)}</td><td className="act"><button onClick={() => act("restore_items", { database_id: db.id, ids: [x.id] }, { done: `「${x.name}」を戻しました`, after: async () => { await s.reload(); await db.reload(); } })}>戻す</button></td></tr>)}</tbody></table></State></div>;
 }
 
 export function SettingsPage() {
   const db = useDb();
   const { act, busy } = useAct();
   const { database } = db.schema;
-  const [d, set] = useState({ name: database.name, description: database.description, theme: { accent: "#31506b", font: "sans", icon: "", ...database.theme } });
+  const [d, set] = useState({ name: database.name, description: database.description });
   return (
     <div><h1>設定</h1>
       <form className="panel" onSubmit={(e) => (e.preventDefault(), void act("update_database", { database_id: db.id, ...d }, { done: "設定を保存しました", after: db.reload }))}>
         <Text label="名前" required v={d.name} set={(name) => set({ ...d, name })} /><Text label="説明" v={d.description} set={(description) => set({ ...d, description })} />
-        <div className="row"><Text label="アイコン（絵文字）" v={d.theme.icon} set={(icon) => set({ ...d, theme: { ...d.theme, icon } })} /><label className="stack">色<input type="color" value={d.theme.accent} onChange={(e) => set({ ...d, theme: { ...d.theme, accent: e.target.value } })} /></label>
-          <label className="stack">書体<select value={d.theme.font} onChange={(e) => set({ ...d, theme: { ...d.theme, font: e.target.value } })}><option value="sans">ゴシック</option><option value="serif">明朝</option><option value="rounded">丸ゴシック</option></select></label></div>
+        <p className="hint">色、書体、アイコンは「<A href={`/d/${db.id}/edit/design`}>見せ方</A>」で変えます。</p>
         <footer><button className="primary" disabled={busy}>保存</button></footer></form>
-      <section className="panel"><h2>書き出し</h2><p>定義、データ、出典、画像をまとめたZIPです。ホームの「書き出しから作る」で読み込めます。</p><a className="btn" href={`/api/export/${db.id}`}>ZIPをダウンロード</a></section>
-      <section className="panel"><h2>削除</h2><p>データベース全体をごみ箱に入れます。ホームから戻せます。</p><button className="danger" onClick={async () => { const n = prompt(`確認のため「${database.name}」と入力してください`); if (n && (await act("delete_database", { database_id: db.id, confirm_name: n }, { done: "ごみ箱に入れました" }))) navigate("/"); }}>データベースを削除</button></section></div>
+      <Members />
+      <section className="panel"><h2>書き出し</h2><p>定義、データ、出典、画像、自分の記録をまとめたZIPです。ホームの「書き出しから作る」で読み込めます。ほかの参加者の記録は入りません。</p><a className="btn" href={`/api/export/${db.id}`}>ZIPをダウンロード</a></section>
+      {db.schema.role === "owner" && <section className="panel"><h2>削除</h2><p>データベース全体をごみ箱に入れます。ホームから戻せます。</p><button className="danger" onClick={async () => { const n = prompt(`確認のため「${database.name}」と入力してください`); if (n && (await act("delete_database", { database_id: db.id, confirm_name: n }, { done: "ごみ箱に入れました" }))) navigate("/"); }}>データベースを削除</button></section>}</div>
+  );
+}
+
+const ROLES: Record<string, string> = { owner: "所有者", editor: "編集できる", viewer: "見るだけ" };
+export function Members() {
+  const db = useDb();
+  const { act, busy } = useAct();
+  const s = useLoad(() => op("list_members", { database_id: db.id }), [db.id]);
+  const [d, set] = useState({ role: "viewer", days: 7 });
+  const [url, setUrl] = useState("");
+  const toast = useToast();
+  const owner = db.schema.role === "owner";
+  const run = (name: string, input: Row, done: string, after: () => unknown = s.reload) => act(name, { database_id: db.id, ...input }, { done, after });
+  return (
+    <section className="panel"><h2>参加者</h2><State s={s}>
+      <table className="grid"><tbody>{s.data?.members.map((m: Row) => <tr key={m.id}><th scope="row">{m.name}{m.me && "（自分）"}</th><td>{owner && !m.me ? <select aria-label={`${m.name}の役割`} value={m.role} onChange={(e) => run("update_member", { user_id: m.id, role: e.target.value }, "役割を変えました")}><option value="editor">編集できる</option><option value="viewer">見るだけ</option></select> : ROLES[m.role]}</td>
+        <td className="act">{owner && !m.me && <><button onClick={() => confirm(`${m.name}さんに所有者を引き継ぎますか？\n\n自分は「編集できる」参加者になり、招待や削除はできなくなります。`) && run("transfer_owner", { user_id: m.id }, "所有者を引き継ぎました", async () => { await s.reload(); await db.reload(); })}>所有者にする</button> <button className="danger" onClick={() => confirm(`${m.name}さんを参加者から外しますか？`) && run("remove_member", { user_id: m.id }, "参加者から外しました")}>外す</button></>}{m.me && m.role !== "owner" && <button className="danger" onClick={async () => { if (confirm("このデータベースへの参加をやめますか？もう一度見るには、新しい招待が必要です。") && (await run("leave_database", {}, "参加をやめました", () => undefined))) navigate("/"); }}>参加をやめる</button>}</td></tr>)}</tbody></table>
+      {owner && <><h3>招待</h3><p>1回だけ使えるリンクを作り、招待したい人に送ります。Wagaya Auth でログインすると参加できます。</p>
+        <form className="row" onSubmit={async (e) => { e.preventDefault(); const r = await run("create_invite", d, "招待リンクを作りました"); if (r) setUrl(r.url); }}><label>役割 <select value={d.role} onChange={(e) => set({ ...d, role: e.target.value })}><option value="viewer">見るだけ</option><option value="editor">編集できる</option></select></label><label>期限 <select value={d.days} onChange={(e) => set({ ...d, days: Number(e.target.value) })}><option value={1}>1日</option><option value={7}>7日</option><option value={30}>30日</option></select></label><button className="primary" disabled={busy}>招待リンクを作る</button></form>
+        {url && <div className="copy"><code>{url}</code> <button onClick={() => navigator.clipboard.writeText(url).then(() => toast({ text: "コピーしました" }))}>コピー</button><p className="hint">このリンクは今だけ表示します。リンクを知った人は誰でも参加できるので、本人だけに送ってください。</p></div>}
+        {s.data?.invites?.length > 0 && <table className="grid"><tbody>{s.data!.invites.map((i: Row) => <tr key={i.id}><th scope="row">{ROLES[i.role]}</th><td>{when(i.expires_at)}まで</td><td className="act"><button onClick={() => { setUrl(""); void run("revoke_invite", { invite_id: i.id }, "招待を取り消しました"); }}>取り消す</button></td></tr>)}</tbody></table>}</>}
+    </State></section>
   );
 }

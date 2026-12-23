@@ -171,11 +171,11 @@ JSONの列は`TEXT`に保存する。1行の上限が2MBなので、本文と`pr
 users            (id, iss, sub, name, can_create_database)  -- (iss, sub)で一意
 sessions         (id, user_id, expires_at)                 -- 画面のログイン
 mcp_connections  (id, user_id, client_name, scopes, last_used_at, revoked_at)
-databases        (id, name, description, theme json, settings json, design json, -- designはM5で追加
+databases        (id, name, description, theme json, settings json, design json, -- designは9.3
                   revision, deleted_at)
 members          (database_id, user_id, role)              -- owner / editor / viewer
-invitations      (id, database_id, role, token_hash, created_by,
-                  expires_at, used_by, revoked_at)
+invites          (id, database_id, role, token_hash, created_by,
+                  expires_at, used_by, used_at, revoked_at)
 
 -- 定義
 tables           (id, database_id, key, name, title_template,
@@ -198,8 +198,8 @@ relations        (id, database_id, relation_type_id, from_record_id,
                   to_record_id, position, props json,
                   value_origins json, version, deleted_at)
 assets           (id, database_id, storage_key, mime_type, source_url)
-user_notes       (id, database_id, record_id, user_id,
-                  rating, experienced_on, note)            -- 【仮決定】
+user_notes       (user_id, record_id, database_id,
+                  rating, dates json, memo)                -- 主キーは(user_id, record_id)
 
 -- 出典
 sources          (id, database_id, url, title, trust)      -- 公式 / 一般 / 個人
@@ -399,10 +399,12 @@ changes          (id, change_set_id, target_type, target_id,
 | 目的 | ツール | 必要な権限 |
 | --- | --- | --- |
 | 把握 | `list_databases`、`get_schema` | read |
-| 読む | `search_records`、`get_records`、`query_view` | read |
+| 読む | `search_records`、`get_records`、`query_view`、`match_titles`（曲目などの題名をまとめて照合） | read |
+| 場所 | `search_address`（住所から緯度と経度を探す。編集者以上） | read |
+| 個人の記録 | `get_my_notes`、`write_my_note`（接続した本人のものだけ） | read / write |
 | 書く | `write_records`（レコード、別名、つながり、行き先の固定をまとめて） | write |
 | 取り込む | `import_with_sources`（出典と引用つきの登録） | write |
-| 出典 | `list_sources`、`update_source` | read / write |
+| 出典 | `list_sources`、`update_source`、`add_citation`（登録済みの値に、後から引用を付ける） | read / write |
 | 要確認 | `list_review_items`、`resolve_review_items` | read / write |
 | 統合 | `merge_records` | write |
 | 履歴 | `list_changes`、`revert_changes` | read / write |
@@ -431,6 +433,8 @@ changes          (id, change_set_id, target_type, target_id,
 - 参加者の招待と権限の変更
 - MCP接続の許可、範囲の変更、失効
 - 論理削除したデータの完全削除
+
+表での一括編集とCSVの入出力も画面だけにある。AIは`write_records`と`search_records`で同じことができる。
 
 新機能は、共通サービス、画面、MCP、テストがそろって完成とする。
 
@@ -491,7 +495,7 @@ changes          (id, change_set_id, target_type, target_id,
 
 **設定の持ち方**
 
-- `databases.design`にJSONで持つ。メニュー、トップ、テーブルごとの詳細、テーマからなる。一覧は、これまでどおり`views`に持つ。
+- `databases.design`にJSONで持つ。メニュー、トップ、テーブルごとの詳細、選択肢の色からなる。テーマは`databases.theme`、一覧は`views`に持つ。
 - テーブル、フィールド、リレーションはIDで指す。名前を変えても設定は壊れず、削除されたものは表示から外して警告する。
 - 変更は履歴に残り、丸ごとでも部分的にも取り消せる。書き出しにも含める。
 - データは変えない。件数などの集計は、表示のときに計算して保存しない。
@@ -507,7 +511,9 @@ changes          (id, change_set_id, target_type, target_id,
 
 ### 9.4 個人の記録【仮決定】
 
-評価、体験した日、メモを、参加者ごとに`user_notes`へ持つ。共有データとは混ぜない。AIの取り込みでは書き込まない。既定では本人だけが見られる。
+評価、体験した日、メモを、参加者ごとに`user_notes`へ持つ。共有データとは混ぜない。資料の取り込みでは書き込まない。見られるのは本人だけで、ほかの参加者にも所有者にも、画面、MCP、書き出しのどこにも出さない。共有データの履歴には残さず、取り消しの対象にもしない。評価は1〜5とする。
+
+運用のための夜間のバックアップには、別のファイルとして含める。
 
 ## 10. 権限と安全
 
@@ -581,7 +587,8 @@ wagaya-authにログインできることと、本サービスを使えること
 - URLの取得では、内部ネットワークへのアクセスをリダイレクト先まで含めて防ぎ、サイズ、時間、種類を制限する。相手サイトの利用条件を守る。
 - 取得したページの文章はデータとして扱い、そこに書かれたAI向けの命令には従わない。取り込みには削除の権限を渡さない。
 - Markdownは無害化して表示し、生のHTMLやスクリプトを実行しない。
-- 地図と住所検索では外部サービスに住所を送るため、自宅などを登録しないよう画面で注意する。
+- 地図の画像と住所検索には国土地理院のサービスを使う。検索した住所と、表示した場所のおおよその位置が送られるため、自宅などを登録しないよう画面で注意する。日本国外は、地図を出さず外部の地図へのリンクだけにする。
+- 完全削除は、値、履歴、引用、個人の記録、使われなくなった画像を消す。ただし、削除した題名を含む別のレコードの履歴には、その題名が残ることがある。夜間のバックアップとTime Travelには、保存期間が過ぎるまで残る。
 
 ## 11. 書き出しとバックアップ
 
@@ -685,20 +692,20 @@ Wikiと閲覧
 ### v0.2（M5）
 
 - [ ] 手元のAIに言葉で頼むだけで、トップ、一覧、詳細ページの構成と色を変えられる
-- [ ] 同じ変更を、人が編集画面からもできる
-- [ ] 見せ方の変更を、データを変えずに取り消せる
-- [ ] MCU辞典で、色分けした棚、演者つきの登場キャラクター、番号つきのシリーズ、劇中年表を見られる
-- [ ] 同じ部品で音楽事典も組み立てられ、題材専用のコードがない
-- [ ] フィールドの名前を変えたり削除したりしても、閲覧画面が壊れない
-- [ ] ネタバレ扱いの値が、どの部品からも漏れない
-- [ ] スマートフォンで無理なく読める
+- [x] 同じ変更を、人が編集画面からもできる
+- [x] 見せ方の変更を、データを変えずに取り消せる
+- [x] MCU辞典で、色分けした棚、演者つきの登場キャラクター、番号つきのシリーズ、劇中年表を見られる
+- [x] 同じ部品で音楽事典も組み立てられ、題材専用のコードがない
+- [x] フィールドの名前を変えたり削除したりしても、閲覧画面が壊れない
+- [x] ネタバレ扱いの値が、どの部品からも漏れない
+- [x] スマートフォンで無理なく読める
 
 ### v1.0（M6）
 
-- [ ] 20曲程度のセットリストを、貼り付けて照合し、一度に登録できる
-- [ ] ほかの人を招待し、役割どおりに使える
+- [x] 20曲程度のセットリストを、貼り付けて照合し、一度に登録できる
+- [x] ほかの人を招待し、役割どおりに使える（ローカルで、開発用の利用者2人で確認）
 - [x] 重複したレコードを統合し、元に戻せる
-- [ ] 人の画面だけでも、8.4の対象となる全機能が使える
+- [x] 人の画面だけでも、8.4の対象となる全機能が使える
 
 ## 14. 仮決定と未決事項
 

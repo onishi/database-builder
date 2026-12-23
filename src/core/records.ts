@@ -130,6 +130,8 @@ export function newRecord(tx: Tx, tableId: string, title: string): Row {
 }
 
 export function resolveRelation(s: Schema, tableId: string, l: { relation: string; direction?: "out" | "in" }): { rt: Row; dir: "out" | "in"; otherTable: string } {
+  const suffix = /^(.+):(in|out)$/.exec(l.relation);
+  if (suffix) l = { relation: suffix[1], direction: suffix[2] as "in" | "out" };
   const byInverse = activeRelations(s).find((r) => r.to_table_id === tableId && normalize(r.inverse_name) === normalize(l.relation));
   const byName = activeRelations(s).find((r) => r.from_table_id === tableId && (r.id === l.relation || r.key === l.relation || normalize(r.name) === normalize(l.relation)));
   const rt = l.direction === "in" ? (byInverse ?? findRelation(s, l.relation, tableId)) : (byName ?? byInverse ?? findRelation(s, l.relation, tableId));
@@ -147,7 +149,9 @@ export async function findByName(tx: Tx, tableId: string, title: string): Promis
 }
 
 export async function addRelation(tx: Tx, rt: Row, fromId: string, toId: string, o: { position?: number; props?: Row; sourceId?: string } = {}): Promise<Row> {
-  const mine = (await tx.relationsOf([fromId])).filter((r) => r.relation_type_id === rt.id && r.from_id === fromId);
+  // 新しいレコードのつながりはメモリーにしかなく、位置が決まっていれば数える必要もない
+  const near = o.position !== undefined ? [] : tx.isNew(fromId) ? tx.all("relation").filter((r) => !r.deleted_at) : await tx.relationsOf([fromId]);
+  const mine = near.filter((r) => r.relation_type_id === rt.id && r.from_id === fromId);
   const props = o.props ?? {};
   const origin = { by: tx.origin, cs: tx.changeSetId, ...(o.sourceId ? { s: o.sourceId } : {}) };
   return tx.create("relation", {
@@ -399,8 +403,8 @@ export async function mergeRecords(tx: Tx, keepId: string, dropId: string): Prom
 export function presentValues(fields: FieldDef[], props: Row): Row {
   return Object.fromEntries(fields.filter((f) => f.id in props).map((f) => [f.key, TYPES[f.type].present?.(props[f.id], f.config) ?? props[f.id]]));
 }
-const firstImage = (s: Schema, tableId: string, props: Row): string | undefined => {
-  for (const f of fieldsOf(s, tableId)) if (f.type === "image" && props[f.id]?.[0]) return props[f.id][0].asset;
+export const firstImage = (s: Schema, tableId: string, props: Row): string | undefined => {
+  for (const f of fieldsOf(s, tableId)) if (f.type === "image" && !f.config.spoiler && props[f.id]?.[0]) return props[f.id][0].asset;
 };
 
 export async function presentRecords(db: D1Database, s: Schema, rows: Row[], o: { origin: string; body?: boolean; links?: boolean } = { origin: "" }): Promise<Row[]> {
@@ -446,11 +450,13 @@ export const filterInput = z.object({
   op: z.enum(["eq", "neq", "contains", "gt", "gte", "lt", "lte", "empty", "not_empty", "linked_to"]),
   value: z.any().optional(),
 });
-export const sortInput = z.object({ field: z.string().describe("フィールドkey、title、updated_at、created_at"), dir: z.enum(["asc", "desc"]).default("asc") });
+export const sortInput = z.object({ field: z.string().describe("フィールドkey、title、updated_at、created_at、またはリレーション（つながりの件数で並べる）"), dir: z.enum(["asc", "desc"]).default("asc") });
 
+/** 一覧に使う列。本文と検索用の文章は大きいので読まない */
+const LIGHT = "r.id, r.table_id, r.title, r.reading, r.summary, r.props, r.updated_at";
 export async function listRecords(
   db: D1Database, s: Schema,
-  q: { table?: string; query?: string; filters?: z.infer<typeof filterInput>[]; sort?: { field: string; dir?: "asc" | "desc" }[]; limit: number; offset: number },
+  q: { table?: string; query?: string; filters?: z.infer<typeof filterInput>[]; sort?: { field: string; dir?: "asc" | "desc" }[]; limit: number; offset: number; light?: boolean },
 ): Promise<{ rows: Row[]; total: number }> {
   const table = q.table ? findTable(s, q.table) : undefined;
   const where = ["r.database_id = ?", "r.deleted_at IS NULL"];
@@ -515,7 +521,18 @@ export async function listRecords(
     const dir = o.dir === "desc" ? "DESC" : "ASC";
     if (o.field === "title") order.push(`CASE WHEN r.reading <> '' THEN r.reading ELSE r.title END ${dir}`);
     else if (o.field === "updated_at" || o.field === "created_at") order.push(`r.${o.field} ${dir}`);
-    else {
+    else if (table && !findField(s, table.id, o.field)) {
+      const { rt, dir: d } = resolveRelation(s, table.id, { relation: o.field });
+      const [me, ot] = d === "out" ? ["from_id", "to_id"] : ["to_id", "from_id"];
+      order.push(`(SELECT count(*) FROM relations x JOIN records o ON o.id = x.${ot} WHERE x.${me} = r.id AND x.relation_type_id = ? AND x.deleted_at IS NULL AND o.deleted_at IS NULL) ${dir}`);
+      orderBinds.push(rt.id);
+    } else if (table && findField(s, table.id, o.field)?.type === "select") {
+      // 選択肢は、定義した順に並べる
+      const f = need(o.field);
+      const e = expr(f);
+      order.push(`${e} IS NULL`, `(SELECT j.key FROM json_each(?) j WHERE j.value = ${e}) ${dir}`);
+      orderBinds.push(JSON.stringify((f.config.options ?? []).map((x: Row) => x.id)));
+    } else {
       const e = expr(need(o.field));
       order.push(`${e} IS NULL`, `${e} ${dir}`);
     }
@@ -527,10 +544,10 @@ export async function listRecords(
   order.push("CASE WHEN r.reading <> '' THEN r.reading ELSE r.title END", "r.id");
   const w = where.join(" AND ");
   const [rows, total] = await db.batch<Row>([
-    db.prepare(`SELECT r.* FROM records r WHERE ${w} ORDER BY ${order.join(", ")} LIMIT ? OFFSET ?`).bind(...binds, ...orderBinds, q.limit, q.offset),
+    db.prepare(`SELECT ${q.light ? LIGHT : "r.*"} FROM records r WHERE ${w} ORDER BY ${order.join(", ")} LIMIT ? OFFSET ?`).bind(...binds, ...orderBinds, q.limit, q.offset),
     db.prepare(`SELECT count(*) AS n FROM records r WHERE ${w}`).bind(...binds),
   ]);
-  return { rows: rows.results.map((r) => parseRow("record", r)), total: total.results[0].n };
+  return { rows: rows.results.map((r) => (q.light ? { ...r, props: JSON.parse(r.props) } : parseRow("record", r))), total: total.results[0].n };
 }
 
 export async function getRecords(ctx: Ctx, databaseId: string, ids: string[], o: { render?: boolean; backlinks?: boolean; citations?: boolean }): Promise<Row> {
@@ -562,12 +579,25 @@ export async function getRecords(ctx: Ctx, databaseId: string, ids: string[], o:
   return { records: out, ...(rows.length < new Set(ids).size ? { missing: ids.filter((id) => !rows.some((r) => r.id === id)) } : {}) };
 }
 
+/** レコードごとの、本文から出ているリンク。辞書は定義やデータが変わるたびに作り直されるので、辞書と一緒に捨てられる。 */
+const linkCache = new WeakMap<Dictionary, Map<string, Map<string, "manual" | "auto">>>();
+function linksFrom(s: Schema, dict: Dictionary, x: Row): Map<string, "manual" | "auto"> {
+  const cache = linkCache.get(dict) ?? linkCache.set(dict, new Map()).get(dict)!;
+  let out = cache.get(x.id);
+  if (!out) {
+    out = new Map();
+    for (const d of documentsOf(s, x)) for (const h of renderMarkdown(d.text, dict, { field: d.field, pins: x.pins, selfId: x.id }).hits) if (h.to.length === 1 && out.get(h.to[0]) !== "manual") out.set(h.to[0], h.manual ? "manual" : "auto");
+    cache.set(x.id, out);
+  }
+  return out;
+}
+
 /** 本文からのリンク元。索引を持たず、名前を含む文章を読み直して判定するので、改名や新規登録もすぐ反映される。 */
 async function backlinks(db: D1Database, s: Schema, dict: Dictionary, r: Row): Promise<Row[]> {
   const names = [...new Set([r.title, ...r.aliases.map((a: Row) => a.name)].map(normalize).filter(Boolean))];
   const { results } = await db
     .prepare(
-      `SELECT * FROM records WHERE database_id = ? AND deleted_at IS NULL AND id <> ?
+      `SELECT id, table_id, title, summary, body, props, pins FROM records WHERE database_id = ? AND deleted_at IS NULL AND id <> ?
        AND (instr(pins, ?) > 0 OR EXISTS (SELECT 1 FROM json_each(?) n WHERE instr(search_text, n.value) > 0)) ORDER BY updated_at DESC LIMIT 300`,
     )
     .bind(r.database_id, r.id, r.id, JSON.stringify(names))
@@ -576,9 +606,9 @@ async function backlinks(db: D1Database, s: Schema, dict: Dictionary, r: Row): P
   const out: Row[] = [];
   for (const raw of results) {
     if (!tables.has(raw.table_id)) continue;
-    const x = parseRow("record", raw);
-    const hits = documentsOf(s, x).flatMap((d) => renderMarkdown(d.text, dict, { field: d.field, pins: x.pins, selfId: x.id }).hits).filter((h) => h.to.length === 1 && h.to[0] === r.id);
-    if (hits.length) out.push({ id: x.id, title: x.title, table: tables.get(x.table_id), summary: x.summary, kind: hits.some((h) => h.manual) ? "manual" : "auto" });
+    const x: Row = { ...raw, props: JSON.parse(raw.props), pins: JSON.parse(raw.pins) };
+    const kind = linksFrom(s, dict, x).get(r.id);
+    if (kind) out.push({ id: x.id, title: x.title, table: tables.get(x.table_id), summary: x.summary, kind });
   }
   return out;
 }

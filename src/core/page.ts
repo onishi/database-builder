@@ -1,0 +1,454 @@
+/**
+ * 閲覧画面の1ページ分の中身を組み立てる。
+ * 画面はこれを描き、AIには同じものを文章にして返す（preview_page）。
+ */
+import { notFound, type Ctx, type Row } from "./base";
+import { colorField, findView, hiddenOf, menuOf, pageOf, refOf, stepId, stepLabel, stepOf, topOf, viewOf, type Ref, type Scope, type Step } from "./design";
+import { TYPES, type FieldDef } from "./fieldtypes";
+import { firstImage, getRecords, listRecords, loadDictionary } from "./records";
+import { activeRelations, fieldsOf, findField, findTable } from "./schema";
+import { active, type Schema } from "./tx";
+import { renderMarkdown } from "../shared/links";
+
+type Lite = Row; // id, table_id, title, reading, summary, props
+interface Edge { rid: string; props: Row; row: Lite }
+type Edges = (self: string, step: Step) => Edge[];
+
+/** 指定したレコードから、指定したリレーションでつながる相手をまとめて読む */
+async function loadEdges(db: D1Database, reqs: { ids: string[]; steps: Step[] }[]): Promise<Edges> {
+  const got = new Map<string, Edge[]>();
+  const stmts: D1PreparedStatement[] = [];
+  const dirs: string[] = [];
+  for (const q of reqs) for (const dir of ["out", "in"] as const) {
+    const rts = [...new Set(q.steps.filter((x) => x.dir === dir).map((x) => x.r.id))];
+    if (!rts.length || !q.ids.length) continue;
+    const [me, ot] = dir === "out" ? ["from_id", "to_id"] : ["to_id", "from_id"];
+    dirs.push(dir);
+    stmts.push(
+      db.prepare(
+        `SELECT r.${me} AS self, r.id AS rid, r.relation_type_id AS rt, r.props AS rprops, o.id, o.table_id, o.title, o.reading, o.summary, o.props
+         FROM relations r JOIN records o ON o.id = r.${ot} WHERE r.${me} IN (SELECT value FROM json_each(?)) AND r.relation_type_id IN (SELECT value FROM json_each(?)) AND r.deleted_at IS NULL AND o.deleted_at IS NULL
+         ORDER BY ${dir === "out" ? "r.position, " : ""}o.title, r.id`,
+      ).bind(JSON.stringify([...new Set(q.ids)]), JSON.stringify(rts)),
+    );
+  }
+  if (stmts.length) (await db.batch<Row>(stmts)).forEach((r, i) => {
+    for (const { self, rid, rt, rprops, props, ...row } of r.results) {
+      const k = `${self}|${rt}:${dirs[i]}`;
+      const list = got.get(k) ?? got.set(k, []).get(k)!;
+      if (!list.some((e) => e.rid === rid)) list.push({ rid, props: JSON.parse(rprops), row: { ...row, props: JSON.parse(props) } });
+    }
+  });
+  return (self, step) => got.get(`${self}|${stepId(step)}`) ?? [];
+}
+
+// ---------------------------------------------------------------- 部品の共通部分
+
+class Builder {
+  private colors = new Map<string, ReturnType<typeof colorField>>();
+  readonly tables: Map<string, Row>;
+  constructor(readonly db: D1Database, readonly s: Schema) {
+    this.tables = new Map(active(s.tables as any[]).map((t) => [t.id, t]));
+  }
+  color(r: Lite): { color?: string; mark?: string } {
+    if (!this.colors.has(r.table_id)) this.colors.set(r.table_id, colorField(this.s, r.table_id));
+    const c = this.colors.get(r.table_id);
+    const id = c && r.props[c.field.id]?.[0];
+    return id ? { ...(c.colors[id] ? { color: c.colors[id] } : {}), mark: c.field.config.options?.find((o: Row) => o.id === id)?.name } : {};
+  }
+  item(r: Lite): Row {
+    const image = firstImage(this.s, r.table_id, r.props);
+    return { id: r.id, table: this.tables.get(r.table_id)?.key, title: r.title, summary: r.summary, ...(image ? { image } : {}), ...this.color(r) };
+  }
+  cell(f: FieldDef, v: unknown): Row | undefined {
+    if (v === undefined || v === null) return;
+    const colors = f.type === "select" && !f.config.spoiler ? this.s.database.design[`colors.${f.id}`] : undefined;
+    const { options, ...config } = f.config;
+    return {
+      key: f.key, label: f.name, field: { type: f.type, config }, v: TYPES[f.type].present?.(v, f.config) ?? v, ...(f.config.spoiler ? { spoiler: true } : {}),
+      ...(colors ? { colors: Object.fromEntries((options ?? []).filter((o: Row) => colors[o.id]).map((o: Row) => [o.name, colors[o.id]])) } : {}),
+    };
+  }
+  text(f: FieldDef, v: any): string {
+    return v === undefined || v === null ? "" : f.type === "boolean" ? (v ? f.config.true_label || "はい" : f.config.false_label || "いいえ") : TYPES[f.type].text(v, f.config);
+  }
+  async view(v: Row, o: { limit: number; offset?: number; query?: string; filters?: Row[]; sort?: Row[] }) {
+    const c = usable(this.s, v);
+    const g = c.group_by && findField(this.s, v.table_id, c.group_by);
+    let sort: Row[] = o.sort ?? c.sort ?? [];
+    // 見出しごとにまとまるよう、先に見出しの項目で並べる
+    if (g && g.type !== "date") sort = [{ field: g.id, dir: "asc" }, ...sort];
+    else if (g && sort[0]?.field !== g.id) sort = [{ field: g.id, dir: "asc" }, ...sort];
+    return listRecords(this.db, this.s, { table: v.table_id, query: o.query, filters: [...(c.filters ?? []), ...(o.filters ?? [])] as any, sort: sort as any, limit: o.limit, offset: o.offset ?? 0, light: true });
+  }
+}
+
+/** 保存した後に定義が変わっていても開けるよう、今使えるものだけにする */
+function usable(s: Schema, v: Row): Row {
+  const t = v.table_id;
+  const f = (k?: string) => (k ? findField(s, t, k) : undefined);
+  const any = (k: string) => ["title", "updated_at", "created_at"].includes(k) || !!f(k) || !!stepOf(s, t, k);
+  const c: Row = { ...v.config };
+  const open = (k?: string) => { const x = f(k); return x && !x.config.spoiler ? x.id : undefined; };
+  c.sort = c.sort?.filter((x: Row) => any(x.field));
+  c.filters = c.filters?.filter((x: Row) => {
+    const d = f(x.field);
+    if (d?.type === "select" && x.value != null) return [x.value].flat().every((y: unknown) => (d.config.options ?? []).some((o: Row) => o.id === y || o.name === y));
+    return any(x.field);
+  });
+  c.group_by = open(c.group_by);
+  c.time = f(c.time)?.id;
+  c.controls = c.controls && { filters: (c.controls.filters ?? []).filter((k: string) => open(k)), sorts: (c.controls.sorts ?? []).filter((x: Row) => x.sort.every((y: Row) => any(y.field))) };
+  return c;
+}
+
+// ---------------------------------------------------------------- 詳細ページ
+
+interface Entry { rels: Edge[]; via?: Lite; target?: Lite }
+
+async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> {
+  const { s, db } = b;
+  const links = blocks.filter((x) => x.type === "links").map((x) => {
+    const path: Step[] = [];
+    for (const p of x.path) path.push(stepOf(s, path.at(-1)?.table ?? r.table_id, p)!);
+    const scope: Scope = { path };
+    const ref = (k?: string) => (k ? refOf(s, scope, k) : undefined);
+    const refs = { with: (x.with ?? []).map(ref).filter(Boolean) as Ref[], where: (x.where ?? []).map((c: Row) => ({ ref: ref(c.by)!, in: c.in })), group: x.group_by === "via" ? undefined : ref(x.group_by), sort: x.sort && !["count", "title"].includes(x.sort.by) ? ref(x.sort.by) : undefined, number: x.number?.by ? { ref: ref(x.number.by)!, in: x.number.in } : undefined };
+    const all = [...refs.with, ...refs.where.map((c: Row) => c.ref), refs.group, refs.sort, refs.number?.ref].filter(Boolean) as Ref[];
+    return { x, path, refs, near: all.filter((k) => k.step).map((k) => k.step!) };
+  });
+  const inline = blocks.filter((x) => x.type === "fields").flatMap((x) => x.fields.map((k: string) => (findField(s, r.table_id, k) ? undefined : stepOf(s, r.table_id, k))).filter(Boolean) as Step[]);
+  const first = await loadEdges(db, [{ ids: [r.id], steps: [...links.map((l) => l.path[0]), ...inline] }]);
+  // 2段目と、中間（1段なら相手）が持つつながりを、まとめて1回で読む
+  const second = await loadEdges(db, links.map((l) => ({ ids: first(r.id, l.path[0]).map((e) => e.row.id), steps: [...(l.path[1] ? [l.path[1]] : []), ...l.near] })));
+  const universe = new Map<string, Lite[]>();
+  for (const v of new Set(blocks.flatMap((x) => (x.type === "neighbors" ? x.views : x.strip_view ? [x.strip_view] : [])))) {
+    const view = viewOf(s, v);
+    if (view) universe.set(v, (await b.view(view, { limit: 3000 })).rows);
+  }
+
+  const evalLinks = ({ x, path, refs }: (typeof links)[number]): Row => {
+    const two = path.length === 2;
+    const fallback = two && x.fallback ? findField(s, path[0].table, x.fallback) : undefined;
+    const base = { type: "links", title: x.title ?? stepLabel(path.at(-1)!), as: x.as ?? "list", fold: x.fold, limit: x.limit, ordered: x.ordered ?? (path.length === 1 && !x.sort && path[0].dir === "out" && !!path[0].r.ordered) };
+    const entries: Entry[] = first(r.id, path[0]).flatMap((v): Entry[] => {
+      if (!two) return [{ rels: [v], target: v.row }];
+      const ts = second(v.row.id, path[1]);
+      return ts.length ? ts.map((t) => ({ rels: [v, t], via: v.row, target: t.row })) : fallback && fallback.id in v.row.props ? [{ rels: [v], via: v.row }] : [];
+    });
+    const owner = (e: Entry, k: Ref) => (k.on === "via" ? e.via : e.target);
+    const near = (e: Entry, k: Ref) => { const o = two ? e.via : e.target; return o && k.step ? second(o.id, k.step).map((y) => y.row) : []; };
+    const raw = (e: Entry, k: Ref): any => (k.on === "rel" ? e.rels.findLast((y) => k.field!.id in y.props)?.props[k.field!.id] : owner(e, k)?.props[k.field!.id]);
+    const keys = (e: Entry, k: Ref): string[] => {
+      if (k.step) return near(e, k).map((y) => y.id);
+      const v = raw(e, k);
+      return v === undefined ? [] : k.field!.type === "select" ? v : [String(v), b.text(k.field!, v)];
+    };
+    const hit = (e: Entry, c: { ref: Ref; in: string[] }) => { const h = keys(e, c.ref); return c.in.some((y) => h.includes(y)); };
+    const via = x.group_by === "via";
+    const kept = entries.filter((e) => refs.where.every((c: any) => hit(e, c)) && (via || e.target?.id !== r.id));
+
+    const cells = (es: Entry[]): Row[] => {
+      const out: Row[] = [];
+      if (!x.with && !two) for (const f of fieldsOf(s, path[0].r.id)) if (f.id !== refs.group?.field?.id) { const c = es[0].rels[0].props[f.id] === false ? undefined : b.cell(f, es[0].rels[0].props[f.id]); if (c) out.push(c); }
+      for (const k of refs.with) {
+        if (k.step) {
+          const m = new Map(es.flatMap((e) => near(e, k)).filter((y) => y.id !== r.id).map((y) => [y.id, b.item(y)]));
+          if (m.size) out.push({ label: stepLabel(k.step), items: [...m.values()] });
+        } else {
+          const seen = new Set<string>();
+          for (const e of es) { const c = b.cell(k.field!, raw(e, k)); if (c && !seen.has(JSON.stringify(c.v))) (seen.add(JSON.stringify(c.v)), out.push(c)); }
+        }
+      }
+      return out;
+    };
+    const groups = new Map<string, { label: string; item?: Row; order: number; es: Entry[] }>();
+    for (const e of kept) {
+      let gs: { k: string; label: string; item?: Row; order?: number }[] = [{ k: "", label: "" }];
+      if (via) gs = [{ k: e.via!.id, label: e.via!.title, item: b.item(e.via!) }];
+      else if (refs.group?.step) gs = near(e, refs.group).map((y) => ({ k: y.id, label: y.title, order: refs.where.find((c: any) => c.ref.step && stepId(c.ref.step) === stepId(refs.group!.step!))?.in.indexOf(y.id) }));
+      else if (refs.group) {
+        const f = refs.group.field!;
+        const v = raw(e, refs.group);
+        if (v !== undefined) gs = f.type === "select" ? v.map((id: string) => { const i = (f.config.options ?? []).findIndex((o: Row) => o.id === id); return { k: id, label: f.config.options?.[i]?.name ?? "", order: i }; }) : [{ k: b.text(f, v), label: b.text(f, v) }];
+        else gs = [];
+      }
+      if (!gs.length) gs = [{ k: "~", label: "その他", order: 1e9 }];
+      for (const g of gs) { const cur = groups.get(g.k) ?? groups.set(g.k, { label: g.label, item: g.item, order: g.order ?? 0, es: [] }).get(g.k)!; cur.es.push(e); }
+    }
+    const out = [...groups.values()].sort((a, c) => a.order - c.order).map((g) => {
+      const merged = new Map<string, Entry[]>();
+      // 1段のつながりは、同じ相手が何度出てもそのまま並べる（セットリストなど）。2段では同じ相手をまとめる
+      g.es.forEach((e, i) => { const k = !two ? `${i}` : (e.target?.id ?? `f:${b.text(fallback!, e.via!.props[fallback!.id])}`); merged.set(k, [...(merged.get(k) ?? []), e]); });
+      let rows = [...merged.values()].map((es) => {
+        const e = es[0];
+        const spoiler = !e.target && fallback!.config.spoiler;
+        return { es, m: { ...(e.target ? b.item(e.target) : { title: b.text(fallback!, e.via!.props[fallback!.id]), via: e.via!.id, ...(spoiler ? { spoiler: true } : {}) }), ...(e.target?.id === r.id ? { current: true } : {}), cells: cells(es), ...(x.show_count ? { count: new Set(es.map((y) => y.via?.id ?? y.rels[0].rid)).size } : {}) } as Row };
+      });
+      if (x.sort) {
+        const f = refs.sort?.field;
+        const key = (y: (typeof rows)[number]): any => {
+          if (x.sort.by === "count") return new Set(y.es.map((e) => e.via?.id ?? e.rels[0].rid)).size;
+          if (x.sort.by === "title") return y.es[0].target?.reading || y.m.title;
+          if (refs.sort?.step) return near(y.es[0], refs.sort)[0]?.title;
+          const v = raw(y.es[0], refs.sort!);
+          return v === undefined ? undefined : f!.type === "select" ? (f!.config.options ?? []).findIndex((o: Row) => o.id === v[0]) : f!.type === "date" ? v.value : f!.type === "datetime" ? v.utc : v;
+        };
+        const sign = x.sort.dir === "desc" ? -1 : 1;
+        rows = rows.map((y) => ({ y, k: key(y) })).sort((a, c) => (a.k === undefined ? 1 : c.k === undefined ? -1 : a.k < c.k ? -sign : a.k > c.k ? sign : 0)).map((y) => y.y);
+      }
+      let n = 0;
+      if (x.number) for (const y of rows) if (!refs.number || hit(y.es[0], refs.number)) y.m.no = ++n;
+      return { label: g.label, ...(g.item ? { item: g.item } : {}), items: rows.map((y) => y.m).slice(0, 500) };
+    });
+    const total = !two ? kept.length : new Set(out.flatMap((g) => g.items.map((i) => i.id ?? i.title))).size;
+    if (x.as === "strip") {
+      const on = new Set(out.flatMap((g) => g.items.map((i) => i.id)));
+      const all = universe.get(x.strip_view) ?? [];
+      return { ...base, total, strip: on.size ? all.map((u) => ({ ...b.item(u), summary: undefined, on: on.has(u.id) })) : [], groups: [] };
+    }
+    return { ...base, total, groups: out.filter((g) => g.items.length) };
+  };
+
+  return blocks.map((x) => {
+    switch (x.type) {
+      case "fields": {
+        const cells = x.fields.map((k: string) => {
+          const f = findField(s, r.table_id, k);
+          if (f) return b.cell(f, r.props[f.id]);
+          const step = stepOf(s, r.table_id, k);
+          const es = step ? first(r.id, step) : [];
+          return es.length ? { label: stepLabel(step!), items: es.map((e) => b.item(e.row)) } : undefined;
+        }).filter(Boolean);
+        return { type: "fields", title: x.title, cells };
+      }
+      case "text": { const f = findField(s, r.table_id, x.field)!; return { type: "text", title: x.title ?? f.name, key: f.key, fold: x.fold, spoiler: !!f.config.spoiler, has: f.id in r.props, plain: f.type === "text" ? r.props[f.id] : undefined }; }
+      case "images": {
+        const fs = fieldsOf(s, r.table_id).filter((f) => f.type === "image" && r.props[f.id] && (x.field ? f.id === x.field : !x.only || x.only.includes(f.id)));
+        return { type: "images", cells: fs.map((f) => b.cell(f, r.props[f.id])) };
+      }
+      case "map": return { type: "map", cells: fieldsOf(s, r.table_id).filter((f) => f.type === "location" && r.props[f.id]).map((f) => b.cell(f, r.props[f.id])) };
+      case "neighbors": return {
+        type: "neighbors",
+        rows: x.views.map((v: string) => {
+          const all = universe.get(v) ?? [];
+          const i = all.findIndex((y) => y.id === r.id);
+          return i < 0 ? null : { label: viewOf(s, v)!.name, no: i + 1, total: all.length, prev: i ? b.item(all[i - 1]) : null, next: all[i + 1] ? b.item(all[i + 1]) : null };
+        }).filter(Boolean),
+      };
+      case "links": return evalLinks(links.find((l) => l.x === x)!);
+      default: return { ...x };
+    }
+  });
+}
+
+const isEmptyBlock = (x: Row, rec: Row): boolean => {
+  switch (x.type) {
+    case "body": return !rec.html.body;
+    case "fields": case "images": case "map": return !x.cells.length;
+    case "text": return !x.has;
+    case "links": return x.as === "strip" ? !x.strip.length : !x.groups.length;
+    case "neighbors": return !x.rows.length;
+    case "backlinks": return !rec.backlinks.length;
+    case "sources": return !rec.citations.some((c: Row) => c.adopted);
+    default: return false;
+  }
+};
+
+export async function recordPage(ctx: Ctx, s: Schema, id: string): Promise<Row> {
+  const db = ctx.env.DB;
+  const raw = await db.prepare("SELECT id, table_id, title, reading, summary, props, merged_into FROM records WHERE id = ? AND database_id = ?").bind(id, s.database.id).first<Row>();
+  if (raw?.merged_into) return recordPage(ctx, s, raw.merged_into);
+  const b = new Builder(db, s);
+  const t = raw && b.tables.get(raw.table_id);
+  if (!t) throw notFound("レコード");
+  const r = { ...raw, props: JSON.parse(raw.props) } as Lite;
+  const p = await pageOf(db, s, t.id);
+  const [{ records }, all] = await Promise.all([getRecords(ctx, s.database.id, [id], { render: true, backlinks: true }), recordBlocks(b, r, [...p.main, ...p.side, ...p.bottom])]);
+  const rec: Row | undefined = records[0];
+  if (!rec) throw notFound("レコード");
+  const empty = all.map((x) => isEmptyBlock(x, rec));
+  const cut = (from: number, n: number) => all.slice(from, from + n).filter((_, i) => !empty[from + i]);
+  const header = p.header.map((f) => b.cell(f, r.props[f.id])).filter(Boolean);
+  const used = new Set(rec.citations.filter((c: Row) => c.relation_id).map((c: Row) => c.relation_id));
+  return {
+    page: "record", record: { ...rec, links: rec.links.filter((l: Row) => used.has(l.relation_id)) }, table: { key: t.key, name: t.name }, ...b.color(r), header,
+    main: cut(0, p.main.length), side: cut(p.main.length, p.side.length), bottom: cut(p.main.length + p.side.length, p.bottom.length),
+    empty: all.filter((x, i) => empty[i] && !["body", "backlinks", "sources", "note"].includes(x.type)).map((x) => x.title ?? x.type),
+  };
+}
+
+// ---------------------------------------------------------------- 一覧
+
+export interface ViewQuery { view?: string; query?: string; choose?: Record<string, string>; order?: number; sort?: Row[]; cursor?: string; limit?: number }
+export async function viewPage(db: D1Database, s: Schema, tableRef: string, q: ViewQuery, draft?: Row): Promise<Row> {
+  const b = new Builder(db, s);
+  const t = findTable(s, tableRef);
+  const saved = active(s.views as any[]).filter((v) => v.table_id === t.id);
+  const hidden = hiddenOf(s, t.id);
+  const hasImage = fieldsOf(s, t.id).some((f) => f.type === "image");
+  const plain = (kind: string): Row => ({ id: kind, table_id: t.id, name: kind === "card" ? "カード" : "表", kind, config: {} });
+  const v: Row = draft ? { id: "draft", table_id: t.id, ...draft } : q.view === "table" || q.view === "card" ? plain(q.view) : q.view ? findView(s, q.view) : (saved[0] ?? plain(hasImage ? "card" : "table"));
+  if (v.table_id !== t.id) throw notFound("ビュー");
+  const c = usable(s, v);
+  const fids = fieldsOf(s, t.id);
+
+  const auto = [...fids.filter((f) => !["markdown", "image"].includes(f.type) && !hidden.has(f.id)).map((f) => f.id), ...activeRelations(s).filter((r) => r.from_table_id === t.id && !hidden.has(`${r.id}:out`)).map((r) => `${r.id}:out`)].slice(0, 6);
+  const cols = ((c.fields ?? (["table"].includes(v.kind) ? auto : [])) as string[]).map((k) => { const field = findField(s, t.id, k); return field ? { field } : { step: stepOf(s, t.id, k) }; }).filter((x) => x.field || x.step) as { field?: FieldDef; step?: Step }[];
+  const counts = (c.counts ?? []).map((k: string) => stepOf(s, t.id, k)).filter(Boolean) as Step[];
+  const sizeField = c.size && findField(s, t.id, c.size);
+  const sizeStep = c.size && !sizeField ? stepOf(s, t.id, c.size) : undefined;
+  const lane = v.kind === "rows" && c.items ? stepOf(s, t.id, c.items.path) : undefined;
+  const number = lane && c.items.number?.by ? { ref: refOf(s, { path: [lane] }, c.items.number.by), in: c.items.number.in as string[] } : undefined;
+  const imageField = c.image && findField(s, t.id, c.image);
+  const g = c.group_by && findField(s, t.id, c.group_by);
+
+  // 読者の選択。設定にあるものだけを受け付ける
+  const filterFields = ((c.controls?.filters ?? []) as string[]).map((k) => findField(s, t.id, k)!).filter(Boolean);
+  const filters = Object.entries(q.choose ?? {}).flatMap(([k, value]) => {
+    const f = findField(s, t.id, k);
+    return f && ["select", "boolean"].includes(f.type) && !f.config.spoiler ? [{ field: f.id, op: "eq", value }] : [];
+  });
+  const sort = q.sort?.length ? q.sort : q.order !== undefined ? c.controls?.sorts?.[q.order]?.sort : undefined;
+  const limit = q.limit ?? (["table", "card"].includes(v.kind) ? 60 : 200);
+  const offset = Math.max(0, Number(q.cursor ?? 0) || 0);
+  const { rows, total } = await b.view(v, { limit, offset, query: q.query, filters, sort });
+  const steps = [...cols.flatMap((x) => (x.step ? [x.step] : [])), ...counts, ...(sizeStep ? [sizeStep] : []), ...(lane ? [lane] : [])];
+  const edges = await loadEdges(db, [{ ids: rows.map((r) => r.id), steps }]);
+  const label = (r: Lite) => {
+    if (!g) return undefined;
+    const x = r.props[g.id];
+    return x === undefined ? "その他" : g.type === "date" ? `${x.value.slice(0, 4)}年` : g.type === "select" ? (g.config.options?.find((o: Row) => o.id === x[0])?.name ?? "その他") : b.text(g, x);
+  };
+  let no = offset;
+  const items = rows.map((r) => {
+    const it = b.item(r);
+    if (imageField) it.image = imageField.config.spoiler ? undefined : r.props[imageField.id]?.[0]?.asset;
+    let n = 0;
+    return {
+      ...it, reading: r.reading, ...(g ? { group: label(r) } : {}), ...(c.numbered ? { no: ++no } : {}),
+      cells: cols.map((x) => {
+        if (x.field) return b.cell(x.field, r.props[x.field.id]) ?? null;
+        const es = edges(r.id, x.step!);
+        return es.length ? { label: stepLabel(x.step!), items: es.slice(0, 6).map((e) => b.item(e.row)), total: es.length } : null;
+      }),
+      ...(counts.length ? { counts: counts.map((x) => edges(r.id, x).length) } : {}),
+      ...(sizeField ? { size: r.props[sizeField.id] ?? 0 } : sizeStep ? { size: edges(r.id, sizeStep).length } : {}),
+      ...(c.time ? { time: b.cell(findField(s, t.id, c.time)!, r.props[c.time]) } : {}),
+      ...(lane ? { children: edges(r.id, lane).map((e) => {
+        const f = number?.ref;
+        const x = f?.field ? (f.on === "rel" ? e.props : e.row.props)[f.field.id] : undefined;
+        const hit = !c.items.number ? false : !number ? true : x !== undefined && (f!.field!.type === "select" ? x : [String(x)]).some((y: string) => number.in.includes(y));
+        return { ...b.item(e.row), ...(hit ? { no: ++n } : {}) };
+      }) } : {}),
+    } as Row;
+  });
+  return {
+    page: "view", table: { key: t.key, name: t.name, description: t.description }, view: { id: v.id, name: v.name, kind: v.kind },
+    views: saved.map((x) => ({ id: x.id, name: x.name })),
+    columns: cols.map((x) => (x.field ? { key: x.field.id, label: x.field.name, sortable: !["image", "markdown", "location"].includes(x.field.type) } : { key: stepId(x.step!), label: stepLabel(x.step!), sortable: false })),
+    counts: counts.map(stepLabel), grouped: !!g, total, items,
+    controls: {
+      filters: filterFields.map((f) => ({ key: f.id, label: f.name, options: f.type === "boolean" ? [["true", f.config.true_label || "はい"], ["false", f.config.false_label || "いいえ"]].map(([value, name]) => ({ value, name })) : (f.config.options ?? []).map((o: Row) => ({ value: o.id, name: o.name, color: s.database.design[`colors.${f.id}`]?.[o.id] })) })),
+      sorts: (c.controls?.sorts ?? []).map((x: Row) => x.label),
+      active: Object.entries(q.choose ?? {}).flatMap(([k, value]) => { const f = findField(s, t.id, k); return f ? [{ key: f.id, label: f.name, name: f.type === "select" ? (f.config.options?.find((o: Row) => o.id === value || o.name === value)?.name ?? value) : value, value: f.config.options?.find((o: Row) => o.id === value || o.name === value)?.id ?? value }] : []; }),
+    },
+    ...(offset + rows.length < total ? { next_cursor: String(offset + rows.length) } : {}),
+  };
+}
+
+// ---------------------------------------------------------------- トップ
+
+export async function topPage(db: D1Database, s: Schema): Promise<Row> {
+  const b = new Builder(db, s);
+  const list = await topOf(db, s);
+  const today = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+  const tableName = (id: string) => b.tables.get(id)?.name;
+  const need = list.some((x) => x.type === "tables");
+  const n = need ? new Map((await db.prepare("SELECT table_id, count(*) AS n FROM records WHERE database_id = ? AND deleted_at IS NULL GROUP BY table_id").bind(s.database.id).all<Row>()).results.map((r) => [r.table_id, r.n])) : new Map();
+  const menu = await menuOf(db, s);
+  const blocks = await Promise.all(list.map(async (x): Promise<Row> => {
+    switch (x.type) {
+      case "text": return { type: "text", title: x.title, html: renderMarkdown(x.text, await loadDictionary(db, s), { field: "body", pins: [], href: (id) => `/d/${s.database.id}/r/${id}` }).html };
+      case "tables": return { type: "tables", title: x.title, items: menu.map((m) => ({ ...m, count: m.table && !m.view ? (n.get(findTable(s, m.table).id) ?? 0) : undefined })) };
+      case "view": { const v = findView(s, x.view); return { type: "view", title: x.title ?? v.name, more: { table: b.tables.get(v.table_id)!.key, view: v.id }, ...(await viewPage(db, s, v.table_id, { view: v.id, limit: x.limit ?? (["table", "card"].includes(v.kind) ? 12 : 200) })), page: undefined }; }
+      case "recent": {
+        const v = findView(s, x.view);
+        const f = findField(s, v.table_id, x.date)!;
+        const past = x.when !== "future";
+        const { rows } = await listRecords(db, s, { table: v.table_id, filters: [...(usable(s, v).filters ?? []), { field: f.id, op: past ? "lte" : "gt", value: today }] as any, sort: [{ field: f.id, dir: past ? "desc" : "asc" }], limit: x.limit ?? 8, offset: 0, light: true });
+        return { type: "recent", title: x.title ?? (past ? "新しいもの" : "これから"), items: rows.map((r) => ({ ...b.item(r), cells: [b.cell(f, r.props[f.id])] })) };
+      }
+      case "ranking": {
+        const v = findView(s, x.view);
+        const step = stepOf(s, v.table_id, x.by)!;
+        const { rows } = await listRecords(db, s, { table: v.table_id, filters: [...(usable(s, v).filters ?? []), { field: stepId(step), op: "not_empty" }] as any, sort: [{ field: stepId(step), dir: "desc" }], limit: x.limit ?? 10, offset: 0, light: true });
+        const edges = await loadEdges(db, [{ ids: rows.map((r) => r.id), steps: [step] }]);
+        const sv = x.strip_view && viewOf(s, x.strip_view);
+        const all = sv ? (await b.view(sv, { limit: 400 })).rows : [];
+        return { type: "ranking", title: x.title ?? `${stepLabel(step)}の多い${tableName(v.table_id)}`, universe: all.map((u) => ({ id: u.id, title: u.title, ...b.color(u) })), items: rows.map((r) => { const es = edges(r.id, step); const on = new Set(es.map((e) => e.row.id)); return { ...b.item(r), count: es.length, ...(sv ? { on: all.flatMap((u, i) => (on.has(u.id) ? [i] : [])) } : {}) }; }) };
+      }
+      case "choices": {
+        const f = findField(s, x.table, x.field)!;
+        const v = x.view && viewOf(s, x.view);
+        const { results } = await db.prepare(`SELECT j.value AS v, count(*) AS n FROM records r, json_each(r.props, '$."${f.id}"') j WHERE r.table_id = ? AND r.deleted_at IS NULL GROUP BY j.value`).bind(x.table).all<Row>();
+        const c = new Map(results.map((r) => [r.v, r.n]));
+        const colors = s.database.design[`colors.${f.id}`] ?? {};
+        return { type: "choices", title: x.title ?? f.name, table: b.tables.get(x.table)!.key, view: v?.id, field: f.id, items: (f.config.options ?? []).filter((o: Row) => c.has(o.id)).map((o: Row) => ({ value: o.id, name: o.name, count: c.get(o.id), color: colors[o.id] })) };
+      }
+      default: {
+        const { rows } = await listRecords(db, s, { sort: [{ field: "updated_at", dir: "desc" }], limit: x.limit ?? 12, offset: 0, light: true });
+        return { type: "updated", title: x.title ?? "最近の更新", items: rows.map((r) => ({ ...b.item(r), sub: tableName(r.table_id) })) };
+      }
+    }
+  }));
+  return { page: "top", blocks };
+}
+
+// ---------------------------------------------------------------- 文章にする
+
+const HIDDEN = "〔ネタバレ〕";
+const cellText = (c: Row): string => {
+  if (c.spoiler) return `${c.label}：${HIDDEN}`;
+  if (c.items) return `${c.label}：${c.items.slice(0, 5).map((x: Row) => x.title).join("、")}${(c.total ?? c.items.length) > 5 ? `ほか計${c.total ?? c.items.length}件` : ""}`;
+  const v = c.v;
+  return `${c.label}：${Array.isArray(v) ? v.map((x) => x.asset ?? x).join("、") : v && typeof v === "object" ? (v.value ?? `${v.lat},${v.lng}`) : v}`;
+};
+const itemText = (x: Row): string => `${x.no ? `${x.no}. ` : ""}${x.spoiler ? HIDDEN : x.title}${x.current ? "（このページ）" : ""}${x.count !== undefined ? `［${x.count}］` : ""}${x.mark ? `〔${x.mark}${x.color ? ` ${x.color}` : ""}〕` : ""}${(x.cells ?? []).filter(Boolean).length ? `（${x.cells.filter(Boolean).map(cellText).join("／")}）` : ""}`;
+const some = (xs: Row[], n = 5) => `${xs.slice(0, n).map((x) => `  - ${itemText(x)}`).join("\n")}${xs.length > n ? `\n  - ほか${xs.length - n}件` : ""}`;
+
+function blockText(x: Row, rec?: Row): string {
+  const h = `■ ${x.title ? `${x.title}（${x.type}）` : x.type}`;
+  switch (x.type) {
+    case "body": return `■ 本文（${rec!.body.length}文字）：${rec!.body.replace(/\s+/g, " ").slice(0, 100)}`;
+    case "text": return x.html !== undefined ? `${h}：${x.html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").slice(0, 100)}` : `${h}${x.fold ? "［折りたたみ］" : ""}${x.spoiler ? `：${HIDDEN}` : ""}`;
+    case "fields": case "images": case "map": return `${h}\n${x.cells.map((c: Row) => `  - ${cellText(c)}`).join("\n")}`;
+    case "neighbors": return `${h}\n${x.rows.map((y: Row) => `  - ${y.label}：${y.no}/${y.total}、前＝${y.prev?.title ?? "なし"}、次＝${y.next?.title ?? "なし"}`).join("\n")}`;
+    case "links": {
+      const head = `${h}［${x.as}${x.fold ? "・折りたたみ" : ""}］${x.total}件`;
+      if (x.as === "strip") return `${head}：全${x.strip.length}件の帯のうち${x.strip.filter((y: Row) => y.on).length}件に色`;
+      return `${head}\n${x.groups.map((g: Row) => `${g.label ? `  【${g.label}】${g.items.length}件\n` : ""}${some(g.items)}`).join("\n")}`;
+    }
+    case "view": return `${h}\n${viewText(x)}`;
+    case "backlinks": return `${h}：${rec!.backlinks.length}件`;
+    case "sources": return `${h}：採用中の引用${rec!.citations.filter((c: Row) => c.adopted).length}件`;
+    case "note": return `${h}：見ている本人の記録`;
+    case "tables": return `${h}：${x.items.map((y: Row) => `${y.label}${y.count !== undefined ? ` ${y.count}件` : ""}`).join("、")}`;
+    case "choices": return `${h}：${x.items.map((y: Row) => `${y.name} ${y.count}件`).join("、")}`;
+    default: return `${h}${x.items.length ? `\n${some(x.items)}` : "：該当なし（空）"}`;
+  }
+}
+function viewText(m: Row): string {
+  const head = `［${m.view.kind}］${m.total}件${m.columns.length ? `、列：${m.columns.map((c: Row) => c.label).join("、")}` : ""}${m.counts.length ? `、件数：${m.counts.join("、")}` : ""}${m.controls.filters.length ? `、絞り込み：${m.controls.filters.map((f: Row) => f.label).join("、")}` : ""}${m.controls.sorts.length ? `、並び順：${m.controls.sorts.join("、")}` : ""}`;
+  const line = (x: Row) => `${x.time ? `${cellText(x.time)}｜` : ""}${itemText(x)}${x.size !== undefined ? `（高さ ${x.size}）` : ""}${x.counts ? `（件数 ${x.counts.join("、")}）` : ""}${x.children ? `：${x.children.slice(0, 6).map(itemText).join(" → ")}${x.children.length > 6 ? ` ほか${x.children.length - 6}件` : ""}` : ""}`;
+  if (!m.grouped) return `${head}\n${m.items.slice(0, 8).map((x: Row) => `  - ${line(x)}`).join("\n")}`;
+  const gs = new Map<string, Row[]>();
+  for (const x of m.items) gs.set(x.group, [...(gs.get(x.group) ?? []), x]);
+  return `${head}\n${[...gs].map(([k, xs]) => `  【${k}】${xs.length}件\n${xs.slice(0, 3).map((x) => `    - ${line(x)}`).join("\n")}`).join("\n")}`;
+}
+export function pageText(m: Row): string {
+  if (m.page === "top") return m.blocks.map((x: Row) => blockText(x)).join("\n");
+  if (m.page === "view") return `${m.table.name}「${m.view.name}」${viewText(m)}`;
+  const sec = (n: string, xs: Row[]) => (xs.length ? `\n── ${n} ──\n${xs.map((x) => blockText(x, m.record)).join("\n")}` : "");
+  return `${m.table.name}「${m.record.title}」${m.mark ? `〔${m.mark} ${m.color ?? "色なし"}〕` : ""}\n見出し：${m.header.map(cellText).join("、") || "名前だけ"}${sec("本文の列", m.main)}${sec("脇の列", m.side)}${sec("下の段", m.bottom)}${m.empty.length ? `\n\nこのレコードでは空のため出ない部品：${m.empty.join("、")}` : ""}`;
+}

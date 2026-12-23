@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import { DesignPage } from "./design";
 import { EditRecord, EditTable } from "./edit";
 import { A, call, DbCtx, navigate, op, State, Toasts, useAct, useLoad, usePath, useToast, when, type Row } from "./lib";
-import { HistoryPage, ReviewPage, SchemaPage, SettingsPage, SourcesPage, TrashPage, ViewsPage } from "./manage";
-import { RecordView, Search, TableView, Top } from "./view";
+import { HistoryPage, Members, ReviewPage, SchemaPage, SettingsPage, SourcesPage, TrashPage, ViewsPage } from "./manage";
+import { NotesPage } from "./note";
+import { menuHref, TableView } from "./page";
+import { RecordView, Search, Top } from "./view";
 
 function Home() {
   const s = useLoad(() => op("list_databases"), []);
@@ -17,10 +20,11 @@ function Home() {
     <main className="read"><div className="bar"><h1>データベース</h1><A className="btn" href="/account">AIの接続</A></div>
       <State s={s}>
         <nav className="shelf big">{s.data?.databases.map((d: Row) => <A key={d.id} href={`/d/${d.id}`} style={{ ["--accent" as string]: d.theme.accent }}><strong>{d.theme.icon} {d.name}</strong><small>{d.description}</small><span>{d.record_count}件</span></A>)}</nav>
+        {!s.data?.databases.length && !s.data?.can_create && <p className="empty">参加しているデータベースはありません。</p>}
         {s.data?.can_create && <form className="row new" onSubmit={async (e) => { e.preventDefault(); const r = await act("create_database", { name }); if (r) navigate(`/d/${r.database_id}/edit/schema`); }}>
           <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="新しいデータベースの名前（例：MCU辞典）" aria-label="新しいデータベースの名前" /><button className="primary" disabled={busy}>作る</button>
           <label className="btn">{up ? "読み込み中…" : "書き出しから作る"}<input type="file" hidden accept=".zip,.json" disabled={up} onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; setUp(true); try { const r = await call("/api/import", { method: "POST", body: f }); navigate(`/d/${r.database_id}`); } catch (x) { toast({ text: (x as Error).message, error: true }); } finally { setUp(false); } }} /></label></form>}
-        {s.data?.deleted && <details><summary>ごみ箱（{s.data.deleted.length}）</summary><ul>{s.data.deleted.map((d: Row) => <li key={d.id}>{d.name} <button onClick={() => act("restore_database", { database_id: d.id }, { done: "戻しました", after: s.reload })}>戻す</button></li>)}</ul></details>}
+        {s.data?.deleted && <details><summary>ごみ箱（{s.data.deleted.length}）</summary><ul>{s.data.deleted.map((d: Row) => <li key={d.id}>{d.name} <button onClick={() => act("restore_database", { database_id: d.id }, { done: "戻しました", after: s.reload })}>戻す</button> <button className="danger" onClick={async () => { const n = prompt(`「${d.name}」を完全に削除します。画像、履歴、参加者の記録も消え、元に戻せません。\n（復旧用の控えには最大60日残ります）\n\n確認のため、名前を入力してください`); if (n) await act("purge_database", { database_id: d.id, confirm_name: n }, { done: "完全に削除しました", after: s.reload }); }}>完全に削除</button></li>)}</ul></details>}
       </State></main>
   );
 }
@@ -44,33 +48,40 @@ function Account({ me }: { me: Row }) {
 function Database({ id, rest, url }: { id: string; rest: string[]; url: URL }) {
   const s = useLoad(() => op("get_schema", { database_id: id }), [id]);
   const ctx = useMemo(() => s.data && { id, schema: s.data, reload: s.reload }, [s.data, id]);
-  const theme = s.data?.database.theme ?? {};
+  const theme = useMemo(() => s.data?.database.theme ?? {}, [JSON.stringify(s.data?.database.theme)]);
   useEffect(() => {
     const r = document.documentElement;
-    r.style.setProperty("--accent", theme.accent ?? "#31506b");
-    r.dataset.font = theme.font ?? "sans";
-    return () => (r.style.removeProperty("--accent"), void delete r.dataset.font);
-  }, [theme.accent, theme.font]);
+    const vars: Row = { "--accent": theme.accent, "--paper": theme.paper, "--head": theme.heading };
+    for (const [k, v] of Object.entries(vars)) if (v) r.style.setProperty(k, v);
+    const data: Row = { font: theme.font, headfont: theme.heading_font, radius: theme.radius, density: theme.density };
+    for (const [k, v] of Object.entries(data)) if (v) r.dataset[k] = v;
+    return () => { for (const k of Object.keys(vars)) r.style.removeProperty(k); for (const k of Object.keys(data)) delete r.dataset[k]; };
+  }, [theme]);
   const [a, b] = rest;
   const edit = a === "edit";
   useEffect(() => { if (s.data && a !== "r") document.title = s.data.database.name; }, [s.data, a]);
   if (!ctx) return <State s={s}>{null}</State>;
   const base = `/d/${id}`;
+  const canEdit = ctx.schema.role !== "viewer";
   const q = url.searchParams;
   let page;
   if (!a) page = <Top />;
-  else if (a === "t") page = <TableView tableKey={b} view={q.get("v")} />;
+  else if (a === "t") page = <TableView tableKey={b} url={url} />;
   else if (a === "r") page = <RecordView id={b} />;
   else if (a === "search") page = <Search q={q.get("q") ?? ""} />;
+  else if (a === "notes") page = <NotesPage />;
+  else if (a === "members") page = <main className="read"><Members /></main>;
   else if (!edit) page = <p className="empty">ページが見つかりません。</p>;
-  else page = b === "r" ? <EditRecord key={rest[2]} id={rest[2]} /> : b === "new" ? <EditRecord key={`new${rest[2]}`} tableKey={rest[2]} initialTitle={q.get("title") ?? ""} /> : b === "schema" ? <SchemaPage /> : b === "views" ? <ViewsPage /> : b === "history" ? <HistoryPage target={q.get("target")} source={q.get("source")} /> : b === "review" ? <ReviewPage /> : b === "sources" ? <SourcesPage /> : b === "trash" ? <TrashPage /> : b === "settings" ? <SettingsPage /> : <EditTable tableKey={b === "t" ? rest[2] : undefined} newTitle={q.get("new")} />;
+  else if (!canEdit) page = <p className="empty">見るだけの参加者なので、編集はできません。</p>;
+  else page = b === "r" ? <EditRecord key={rest[2]} id={rest[2]} /> : b === "new" ? <EditRecord key={`new${rest[2]}`} tableKey={rest[2]} initialTitle={q.get("title") ?? ""} /> : b === "schema" ? <SchemaPage /> : b === "design" ? <DesignPage key={rest[2]} tab={rest[2] ?? "theme"} /> : b === "views" ? <ViewsPage /> : b === "history" ? <HistoryPage target={q.get("target")} source={q.get("source")} /> : b === "review" ? <ReviewPage /> : b === "sources" ? <SourcesPage /> : b === "trash" ? <TrashPage /> : b === "settings" ? <SettingsPage /> : <EditTable tableKey={b === "t" ? rest[2] : undefined} newTitle={q.get("new")} />;
   const other = edit ? (b === "r" ? `${base}/r/${rest[2]}` : b === "t" ? `${base}/t/${encodeURIComponent(rest[2])}` : base) : a === "r" ? `${base}/edit/r/${b}` : a === "t" ? `${base}/edit/t/${encodeURIComponent(b)}` : `${base}/edit`;
   return (
     <DbCtx.Provider value={ctx}>
       <header className="top"><A href="/" aria-label="データベース一覧">☰</A><A className="name" href={edit ? `${base}/edit` : base}>{theme.icon} {ctx.schema.database.name}</A>
-        <A className="find" href={`${base}/search`}>検索</A><span className="mode"><A href={edit ? other : url.pathname} aria-current={edit ? undefined : "page"}>見る</A><A href={edit ? url.pathname : other} aria-current={edit ? "page" : undefined}>編集</A></span></header>
-      {edit ? <div className="editor"><nav className="side">{ctx.schema.tables.map((t: Row) => <A key={t.id} href={`${base}/edit/t/${encodeURIComponent(t.key)}`} aria-current={(b === "t" || b === "new") && rest[2] === t.key ? "page" : undefined}>{t.name}<small>{t.record_count}</small></A>)}<hr />
-        {[["schema", "構造"], ["views", "見せ方"], ["review", "要確認"], ["sources", "出典"], ["history", "履歴"], ["trash", "ごみ箱"], ["settings", "設定"]].map(([k, n]) => <A key={k} href={`${base}/edit/${k}`} aria-current={b === k ? "page" : undefined}>{n}</A>)}</nav><main>{page}</main></div> : page}
+        <A className="find" href={`${base}/search`}>検索</A>{canEdit ? <span className="mode"><A href={edit ? other : url.pathname} aria-current={edit ? undefined : "page"}>見る</A><A href={edit ? url.pathname : other} aria-current={edit ? "page" : undefined}>編集</A></span> : <><A className="find" href={`${base}/notes`}>自分の記録</A><A className="find" href={`${base}/members`}>参加者</A></>}</header>
+      {!edit && ctx.schema.menu.length > 0 && <nav className="menu" aria-label="メニュー">{ctx.schema.menu.map((m: Row, i: number) => <A key={i} href={menuHref(base, m)} aria-current={(m.record ? a === "r" && b === m.record : a === "t" && b === m.table && (m.view ? q.get("v") === m.view : !ctx.schema.menu.some((x: Row) => x.view && x.view === q.get("v")))) ? "page" : undefined}>{m.label}</A>)}</nav>}
+      {edit && canEdit ? <div className="editor"><nav className="side">{ctx.schema.tables.map((t: Row) => <A key={t.id} href={`${base}/edit/t/${encodeURIComponent(t.key)}`} aria-current={(b === "t" || b === "new") && rest[2] === t.key ? "page" : undefined}>{t.name}<small>{t.record_count}</small></A>)}<hr />
+        {[["schema", "構造"], ["design", "見せ方"], ["views", "一覧の形"], ["review", "要確認"], ["sources", "出典"], ["history", "履歴"], ["trash", "ごみ箱"], ["settings", "設定"]].map(([k, n]) => <A key={k} href={`${base}/edit/${k}`} aria-current={b === k ? "page" : undefined}>{n}</A>)}</nav><main>{page}</main></div> : page}
     </DbCtx.Provider>
   );
 }
