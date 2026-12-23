@@ -27,7 +27,7 @@ export interface Op {
   run(ctx: Ctx, input: any): Promise<Row>;
 }
 const ops: Op[] = [];
-function op<S extends z.ZodRawShape>(o: { name: string; title: string; description: string; scope: Scope; role?: Role; shape: S; webOnly?: boolean; allowDeleted?: boolean; run(ctx: Ctx, i: z.infer<z.ZodObject<S>>): Promise<Row> }) {
+function op<S extends z.ZodRawShape>(o: { name: string; title: string; description: string; scope: Scope; role?: Role; shape: S; webOnly?: boolean; allowDeleted?: boolean; /** 読むだけの操作で、役割の確認を待たずに読み始める（確認が済むまで結果は返さない） */ early?: boolean; run(ctx: Ctx, i: z.infer<z.ZodObject<S>>): Promise<Row> }) {
   ops.push({
     ...o,
     input: z.object(o.shape),
@@ -38,8 +38,11 @@ function op<S extends z.ZodRawShape>(o: { name: string; title: string; descripti
       if (!p.success) throw invalid("入力が正しくありません", p.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })));
       if ("database_id" in o.shape) (p.data as Row).database_id = await databaseId(ctx.env.DB, (p.data as Row).database_id);
       const id = (p.data as Row).database_id;
-      if ("database_id" in o.shape) await requireRole(ctx, id, o.role ?? (o.scope === "read" ? "viewer" : "editor"), { allowDeleted: o.allowDeleted });
-      return o.run(ctx, p.data as any);
+      const role = "database_id" in o.shape ? requireRole(ctx, id, o.role ?? (o.scope === "read" ? "viewer" : "editor"), { allowDeleted: o.allowDeleted }) : undefined;
+      if (!o.early) await role;
+      const out = o.run(ctx, p.data as any);
+      if (o.early) { out.catch(() => {}); await role; }
+      return out;
     },
   });
 }
@@ -121,7 +124,7 @@ op({
 // ---------------------------------------------------------------- 定義
 
 op({
-  name: "get_schema", title: "定義を読む", scope: "read", shape: { database_id },
+  name: "get_schema", title: "定義を読む", scope: "read", early: true, shape: { database_id },
   description: "テーブル、フィールド、リレーション、ビューの定義と件数。データを読み書きする前に必ず呼ぶ。",
   async run(ctx, i) {
     const s = await loadSchema(ctx.env.DB, i.database_id);
@@ -501,7 +504,7 @@ op({
   },
 });
 op({
-  name: "load_page", title: "画面の読み込み", scope: "read", webOnly: true, description: "",
+  name: "load_page", title: "画面の読み込み", scope: "read", webOnly: true, early: true, description: "",
   shape: {
     ...pageShape, query: z.string().max(200).optional(), choose: z.record(z.string(), z.string()).optional(), order: z.number().int().min(0).optional(), sort: z.array(sortInput).max(3).optional(), cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional(),
     draft: z.object({ design: z.object(designInput).optional(), view: z.object({ name: z.string().optional(), kind: z.enum(VIEW_KINDS), config: viewConfig }).optional() }).optional(),

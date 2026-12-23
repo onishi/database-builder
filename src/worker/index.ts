@@ -5,6 +5,7 @@ import { exportData, exportZip, importData } from "../core/portable";
 import { authorize, currentUser, invite, login, loginCallback, logout, oauthCallback, SCOPES, type McpProps, type WorkerEnv } from "./auth";
 import { mcpHandler } from "./mcp";
 import { SERVICE } from "./pages";
+import { pageInput, splitPath } from "../shared/route";
 
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 const STATUS = { not_found: 404, forbidden: 403, invalid: 400, conflict: 409, too_large: 413, busy: 503 } as const;
@@ -31,12 +32,54 @@ async function app(request: Request, env: WorkerEnv): Promise<Response> {
     }
   }
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
-  const asset = await env.ASSETS.fetch(request);
-  const res = new Response(asset.body, asset);
+  return page(request, env, url);
+}
+
+/** 画面。HTMLを先に送り始め、最初の表示に要るデータを後ろに添えるので、画面からの往復が要らない */
+async function page(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
+  const file = /\.[a-z0-9]+$/i.test(url.pathname) && !url.pathname.startsWith("/d/");
+  const asset = await env.ASSETS.fetch(file ? request : new Request(new URL("/", url), { method: request.method }));
+  let body = asset.body;
+  const data = !file && request.method === "GET" && asset.ok && body && request.headers.has("cookie") ? boot(request, env, url).catch((e) => void console.error("boot", e)) : undefined;
+  if (data && body) {
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+    const html = body;
+    void (async () => {
+      await html.pipeTo(writable, { preventClose: true });
+      const w = writable.getWriter();
+      const b = await data;
+      if (b) await w.write(new TextEncoder().encode(`<script type="application/json" id="boot">${JSON.stringify(b).replace(/</g, "\\u003c")}</script>`));
+      await w.close();
+    })().catch(() => {}); // 途中で閉じられた
+    body = readable;
+  }
+  const res = new Response(body, asset);
+  if (!asset.ok) res.headers.set("cache-control", "no-store");
+  if (!file) {
+    for (const h of ["etag", "last-modified", "content-length"]) res.headers.delete(h);
+    res.headers.set("cache-control", "private, no-store");
+  }
   res.headers.set("content-security-policy", "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
   return res;
+}
+
+const meOf = async (env: WorkerEnv, user: Ctx["user"]): Promise<Row> => {
+  const { results } = await env.DB.prepare("SELECT d.slug, d.id FROM members m JOIN databases d ON d.id = m.database_id WHERE m.user_id = ? AND d.slug IS NOT NULL").bind(user.id).all<{ slug: string; id: string }>();
+  return { user, mcp_url: `${env.APP_ORIGIN}/mcp`, slugs: Object.fromEntries(results.map((d) => [d.slug, d.id])) };
+};
+/** 最初の表示に要るもの。読めなかったものは入れず、画面が自分で読んでエラーを出す */
+async function boot(request: Request, env: WorkerEnv, url: URL): Promise<Row | undefined> {
+  const user = await currentUser(env, request);
+  if (!user) return;
+  const ctx: Ctx = { env, user, actor: "human", via: "web", scopes: new Set(SCOPES) };
+  const read = (name: string, input: Row) => OPS.get(name)!.run(ctx, input).catch(() => undefined);
+  const [a, ref, ...rest] = splitPath(url.pathname);
+  const db = a === "d" && ref;
+  const input = db && pageInput(ref, rest, url.searchParams);
+  const [me, databases, schema, page] = await Promise.all([meOf(env, user), a ? undefined : read("list_databases", {}), db ? read("get_schema", { database_id: ref }) : undefined, input ? read("load_page", input) : undefined]);
+  return { me, databases, schema, page };
 }
 
 async function api(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
@@ -57,8 +100,7 @@ async function api(request: Request, env: WorkerEnv, url: URL): Promise<Response
     return json(await op.run(ctx, body));
   }
   if (route === "GET /api/me") {
-    const { results } = await env.DB.prepare("SELECT d.slug, d.id FROM members m JOIN databases d ON d.id = m.database_id WHERE m.user_id = ? AND d.slug IS NOT NULL").bind(user.id).all<{ slug: string; id: string }>();
-    return json({ user, mcp_url: `${env.APP_ORIGIN}/mcp`, slugs: Object.fromEntries(results.map((d) => [d.slug, d.id])) });
+    return json(await meOf(env, user));
   }
   if (route === "GET /api/connections") {
     const { results } = await env.DB.prepare("SELECT id, client_name, scopes, created_at, last_used_at FROM mcp_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC").bind(user.id).all();
@@ -88,7 +130,7 @@ async function api(request: Request, env: WorkerEnv, url: URL): Promise<Response
     await requireRole(ctx, m[1], "viewer");
     const o = await env.FILES.get(`${m[1]}/${m[2]}`);
     if (!o) return new Response(null, { status: 404 });
-    return new Response(o.body, { headers: { "content-type": o.httpMetadata?.contentType ?? "application/octet-stream", "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" } });
+    return new Response(o.body, { headers: { "content-type": o.httpMetadata?.contentType ?? "application/octet-stream", "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" } });
   }
   if ((m = /^GET \/api\/export\/(db_[a-z0-9]{16})$/.exec(route))) {
     await requireRole(ctx, m[1], "viewer");

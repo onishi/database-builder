@@ -1,25 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type HTMLAttributes, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type ChangeEvent, type HTMLAttributes, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
-export type Row = Record<string, any>;
-export class ApiError extends Error {
-  constructor(public code: string, message: string, public details?: any) {
-    super(message);
-  }
-}
-export async function call(path: string, init: RequestInit = {}): Promise<Row> {
-  const res = await fetch(path, init).catch(() => {
-    throw new ApiError("network", "通信できませんでした。接続を確かめてください");
-  });
-  const body: Row = await res.json<Row>().catch(() => ({}));
-  if (res.status === 401) {
-    location.href = `/auth/login?to=${encodeURIComponent(location.pathname + location.search)}`;
-    return new Promise(() => {});
-  }
-  if (!res.ok) throw new ApiError(body.error?.code ?? "internal", body.error?.message ?? "エラーが起きました", body.error?.details);
-  return body;
-}
-export const op = (name: string, input: Row = {}) => call(`/api/op/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+import { aim, ApiError, arrived, call, freshState, load, op, unaim, useOp, type Loaded, type Row } from "./data";
+export { ApiError, call, load, op, useOp, type Loaded, type Row };
 
 // ---------------------------------------------------------------- 画面の移動
 
@@ -27,7 +10,8 @@ let blocker: (() => boolean) | null = null;
 export function navigate(to: string, replace = false) {
   if (blocker && !blocker()) return;
   blocker = null;
-  history[replace ? "replaceState" : "pushState"](null, "", to);
+  history[replace ? "replaceState" : "pushState"](replace ? history.state : freshState(), "", to);
+  arrived();
   dispatchEvent(new Event("nav"));
   if (!replace) scrollTo(0, 0);
 }
@@ -88,6 +72,10 @@ export function A({ href, ...p }: AnchorHTMLAttributes<HTMLAnchorElement> & { hr
         e.preventDefault();
         navigate(href);
       }}
+      onPointerEnter={(e) => e.pointerType === "mouse" && aim(href)}
+      onPointerDown={() => aim(href, 30)}
+      onPointerLeave={unaim}
+      onPointerCancel={unaim}
     />
   );
 }
@@ -170,10 +158,40 @@ export function useAct() {
   return { act, busy };
 }
 
-export function State({ s, children }: { s: { data?: unknown; error?: ApiError }; children: ReactNode }) {
-  if (s.error) return <p className="empty err">{s.error.message}</p>;
-  if (!s.data) return <p className="empty">読み込み中…</p>;
-  return <>{children}</>;
+export const Skeleton = () => <div className="skel" role="status" aria-label="読み込み中"><i /><i /><i /><i /></div>;
+export function State({ s, children }: { s: { data?: unknown; error?: ApiError; waiting?: boolean; reload?: () => unknown }; children: ReactNode }) {
+  if (s.error) return <div className="empty err"><p>{s.error.message}</p>{s.reload && !["not_found", "forbidden"].includes(s.error.code) && <button onClick={() => s.reload!()}>もう一度読み込む</button>}</div>;
+  if (!s.data) return <Skeleton />;
+  return s.waiting ? <div className="waiting" aria-busy>{children}</div> : <>{children}</>;
+}
+
+/** 続きの読み込み。近くまで来たら自動で読み、失敗したら押して読み直せる */
+export function LoadMore({ next, load: get }: { next: string; load: (cursor: string) => Promise<void> }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const busy = useRef("");
+  const toast = useToast();
+  const go = async () => {
+    if (busy.current === next) return;
+    busy.current = next;
+    try { await get(next); } catch (e) { busy.current = ""; toast({ text: (e as Error).message, error: true }); }
+  };
+  useEffect(() => {
+    const o = new IntersectionObserver((x) => { if (x.some((y) => y.isIntersecting)) { o.disconnect(); void go(); } }, { rootMargin: "800px" });
+    o.observe(ref.current!);
+    return () => o.disconnect();
+  }, [next]);
+  return <button ref={ref} className="more" onClick={go}>さらに表示</button>;
+}
+
+/** 入力しながらURLへ反映する検索欄。日本語の変換中は待つ */
+export function useTyped(value: string, commit: (v: string) => void) {
+  const [text, set] = useState(value);
+  const [composing, setComposing] = useState(false);
+  const sent = useRef(value);
+  useEffect(() => { if (value !== sent.current) { sent.current = value; set(value); } }, [value]);
+  const flush = () => { const v = text.trim(); if (v !== sent.current) { sent.current = v; commit(v); } };
+  useEffect(() => { if (composing) return; const h = setTimeout(flush, 250); return () => clearTimeout(h); }, [text, composing]);
+  return { flush, input: { type: "search", value: text, onChange: (e: ChangeEvent<HTMLInputElement>) => set(e.target.value), onCompositionStart: () => setComposing(true), onCompositionEnd: () => setComposing(false) } };
 }
 
 // ---------------------------------------------------------------- データベースの文脈
@@ -196,7 +214,7 @@ export function Img({ of, alt = "", className, lazy }: { of: string; alt?: strin
   const db = useDb();
   const [bad, setBad] = useState("");
   if (bad === of) return <span className={`noimg broken ${className ?? ""}`} role="img" aria-label={alt || "画像"}>画像を読み込めません</span>;
-  return <img className={className} src={fileUrl(db.id, of)} alt={alt} loading={lazy ? "lazy" : undefined} referrerPolicy="no-referrer" onError={() => setBad(of)} />;
+  return <img className={className} src={fileUrl(db.id, of)} alt={alt} loading={lazy ? "lazy" : undefined} decoding="async" referrerPolicy="no-referrer" onError={() => setBad(of)} />;
 }
 export const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 export const duration = (v: number) => {
