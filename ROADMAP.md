@@ -13,7 +13,6 @@
 
 M0〜M4の機能は一通り実装し、本番に置いた。残りは次のとおり。
 
-- 所有者以外のアカウントでの拒否を、本番で確かめる（自動テストでは確認済み）
 - MCU辞典と音楽事典の本番での入力
 
 確認の記録は[docs/decisions/0002-v0.1-verification.md](docs/decisions/0002-v0.1-verification.md)にある。
