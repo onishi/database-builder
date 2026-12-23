@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { A, Dialog, navigate, op, relationsFor, State, tableOf, TYPE_NAMES, useAct, useDb, useLoad, useToast, when, type Row } from "./lib";
+import { A, Ext, Dialog, navigate, op, relationsFor, State, tableOf, TYPE_NAMES, useAct, useDb, useLoad, useToast, when, type Row } from "./lib";
 import { KINDS, Many, ViewOptions, ViewPreview } from "./design";
 
 const Check = ({ label, v, set, hint }: { label: string; v: boolean; set: (b: boolean) => void; hint?: string }) => <label className="check"><input type="checkbox" checked={v} onChange={(e) => set(e.target.checked)} />{label}{hint && <small>{hint}</small>}</label>;
@@ -171,7 +171,7 @@ export function SourcesPage() {
   const s = useLoad(() => op("list_sources", { database_id: db.id }), [db.id]);
   return (
     <div><h1>出典</h1><State s={s}>{!s.data?.sources.length && <p className="empty">まだ出典がありません。AIにURLを渡して登録を頼むと、ここに並びます。</p>}
-      <div className="scroll"><table className="grid"><tbody>{s.data?.sources.map((x: Row) => <tr key={x.id}><th scope="row">{x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer">{x.title}</a> : x.title}</th>
+      <div className="scroll"><table className="grid"><tbody>{s.data?.sources.map((x: Row) => <tr key={x.id}><th scope="row">{x.url ? <Ext href={x.url}>{x.title}</Ext> : x.title}</th>
         <td><select aria-label="信頼度" value={x.trust} onChange={(e) => act("update_source", { database_id: db.id, source_id: x.id, trust: e.target.value }, { done: "信頼度を変えました", after: s.reload })}><option value="official">公式</option><option value="general">一般</option><option value="personal">個人</option></select></td>
         <td>採用 {x.adopted}・候補 {x.not_adopted}</td><td>{when(x.fetched_at)}</td><td className="act"><A href={`${db.base}/edit/history?source=${x.id}`}>履歴</A> <button onClick={() => confirm(`「${x.title}」から入った値をすべて取り消しますか？`) && act("revert_changes", { database_id: db.id, source_id: x.id }, { done: "この出典から入った値を取り消しました", after: async () => { await s.reload(); await db.reload(); } })}>すべて取り消す</button></td></tr>)}</tbody></table></div></State></div>
   );

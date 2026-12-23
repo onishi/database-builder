@@ -51,6 +51,17 @@ export function useUnsaved(dirty: boolean) {
   }, [dirty]);
 }
 export const clearUnsaved = () => (blocker = null);
+/** このサービスのページを指すURLなら、そのパス。外部なら null */
+export const ownPath = (url: string): string | null => {
+  const u = URL.parse(url, location.origin);
+  return u?.origin === location.origin && u.pathname.startsWith("/d/") ? u.pathname + u.search + u.hash : null;
+};
+/** 登録されたURLへのリンク。外部なら新しいタブで開く（印は style.css が a[target=_blank] に付ける） */
+export function Ext({ href, children }: { href: string; children: ReactNode }) {
+  const own = ownPath(href);
+  return own ? <A href={own}>{children}</A> : <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+}
+
 /** 狭い画面では1行で横に送れる並び。選ばれているものが隠れていたら、見える位置まで送る */
 export function Slide({ as: Tag = "div", ...p }: HTMLAttributes<HTMLElement> & { as?: "div" | "nav" }) {
   const ref = useRef<HTMLElement>(null);
@@ -207,7 +218,7 @@ export function Value({ f, v }: { f: Row; v: any }): ReactNode {
     case "datetime": return <>{v.value.replace("T", " ")}{v.tz !== "Asia/Tokyo" ? `（${v.tz}）` : ""}</>;
     case "boolean": return <>{v ? f.config.true_label || "はい" : f.config.false_label || "いいえ"}</>;
     case "select": return <>{(Array.isArray(v) ? v : [v]).map((x) => <span key={x} className="chip">{x}</span>)}</>;
-    case "url": return <a href={v} target="_blank" rel="noopener noreferrer">{v.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 50)}</a>;
+    case "url": return <Ext href={v}>{v.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 50)}</Ext>;
     case "image": return <>{v.map((x: Row) => <Img key={imageRef(x)} className="thumb" of={imageRef(x)} alt={x.alt} lazy />)}</>;
     case "location": return <a href={mapUrl(v)} target="_blank" rel="noopener noreferrer">{v.address || `${v.lat}, ${v.lng}`}</a>;
     default: return <>{String(v)}</>;
