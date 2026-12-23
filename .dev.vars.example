@@ -1,0 +1,4 @@
+# .dev.vars にコピーして使う。DEV_LOGIN は localhost でだけ働く開発用ログイン。
+APP_ORIGIN=http://localhost:8787
+DEV_LOGIN=1
+OWNER_EMAIL=dev@example.com

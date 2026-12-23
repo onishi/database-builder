@@ -1,0 +1,42 @@
+{
+  "name": "database-builder",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm run db:migrate:local && vite build && wrangler dev",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "oxlint --deny-warnings src test",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "db:migrate:local": "wrangler d1 migrations apply database-builder --local",
+    "db:migrate": "wrangler d1 time-travel info database-builder && wrangler d1 migrations apply database-builder --remote",
+    "deploy": "npm run check && npm run db:migrate && wrangler deploy"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.5.0",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "agents": "^0.37.1",
+    "fflate": "^0.8.4",
+    "markdown-it": "^15.1.1",
+    "openid-client": "^6.9.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "oxlint": "^1.98.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  }
+}

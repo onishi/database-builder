@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "database-builder",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "observability": { "enabled": true },
+  // D1の本体がシンガポールにあるため、Workerもその近くで動かして往復の待ちを減らす
+  "placement": { "region": "aws:ap-southeast-1" },
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // The Worker answers everything except built files under /assets.
+    "run_worker_first": ["/*", "!/assets/*"]
+  },
+  "vars": {
+    "APP_ORIGIN": "https://database-builder.wagaya.workers.dev",
+    "WAGAYA_ISSUER": "https://auth.wagaya.org/api/auth",
+    "WAGAYA_CLIENT_ID": "gkWRLwmoYmiyKagLdIPyZiToXznBWREX"
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "database-builder", "database_id": "7dd08bb8-a9c2-4572-904b-85b4cca8afa7", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "database-builder" }],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "a17ddff326294987abcae03cd81b41dd" }],
+  "triggers": { "crons": ["17 18 * * *"] }
+}

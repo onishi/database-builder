@@ -1,0 +1,142 @@
+import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import { AppError, invalid, requireRole, type Ctx, type Row } from "../core/base";
+import { OPS, saveImage } from "../core/ops";
+import { exportData, exportZip, importData } from "../core/portable";
+import { authorize, currentUser, login, loginCallback, logout, oauthCallback, SCOPES, type McpProps, type WorkerEnv } from "./auth";
+import { mcpHandler } from "./mcp";
+
+const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+const STATUS = { not_found: 404, forbidden: 403, invalid: 400, conflict: 409, too_large: 413, busy: 503 } as const;
+
+async function app(request: Request, env: WorkerEnv): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  if (path === "/authorize") return authorize(env, request);
+  if (path === "/oauth/callback" && request.method === "GET") return oauthCallback(env, request);
+  if (path === "/auth/login" && request.method === "GET") return login(env, request);
+  if (path === "/auth/callback" && request.method === "GET") return loginCallback(env, request);
+
+  if (path.startsWith("/api/") || path.startsWith("/files/") || path === "/auth/logout") {
+    // Cookieで認証する書き込みは、同じオリジンからのものだけを受ける
+    if (request.method !== "GET" && request.headers.get("origin") !== env.APP_ORIGIN) return json({ error: { code: "forbidden", message: "許可されていない送信元です" } }, 403);
+    try {
+      return await api(request, env, url);
+    } catch (e) {
+      if (e instanceof AppError) return json({ error: { code: e.code, message: e.message, details: e.details } }, STATUS[e.code]);
+      console.error(path, e);
+      return json({ error: { code: "internal", message: "内部エラーが起きました" } }, 500);
+    }
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
+  const asset = await env.ASSETS.fetch(request);
+  const res = new Response(asset.body, asset);
+  res.headers.set("content-security-policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.headers.set("x-content-type-options", "nosniff");
+  res.headers.set("referrer-policy", "same-origin");
+  return res;
+}
+
+async function api(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
+  const path = url.pathname;
+  if (path === "/auth/logout" && request.method === "POST") return logout(env, request);
+  const user = await currentUser(env, request);
+  if (!user) return json({ error: { code: "unauthenticated", message: "ログインしてください" } }, 401);
+  const ctx: Ctx = { env, user, actor: "human", via: "web", scopes: new Set(SCOPES) };
+  const route = `${request.method} ${path}`;
+  let m: RegExpExecArray | null;
+
+  if ((m = /^POST \/api\/op\/([a-z_]+)$/.exec(route))) {
+    const op = OPS.get(m[1]);
+    if (!op) return json({ error: { code: "not_found", message: "操作がありません" } }, 404);
+    const body = await request.json().catch(() => {
+      throw invalid("JSONとして読めません");
+    });
+    return json(await op.run(ctx, body));
+  }
+  if (route === "GET /api/me") return json({ user, mcp_url: `${env.APP_ORIGIN}/mcp` });
+  if (route === "GET /api/connections") {
+    const { results } = await env.DB.prepare("SELECT id, client_name, scopes, created_at, last_used_at FROM mcp_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC").bind(user.id).all();
+    return json({ connections: results });
+  }
+  if ((m = /^PATCH \/api\/connections\/(mcp_[a-z0-9]{16})$/.exec(route))) {
+    const want = ((await request.json()) as Row).scopes;
+    if (!Array.isArray(want)) throw invalid("scopes を指定してください");
+    // 発行済みトークンの範囲を超えて広げることはできない（広げるには接続し直す）
+    const cur = await env.DB.prepare("SELECT scopes FROM mcp_connections WHERE id = ? AND user_id = ?").bind(m[1], user.id).first<Row>();
+    if (!cur) throw new AppError("not_found", "接続が見つかりません");
+    const next = cur.scopes.split(" ").filter((s: string) => s === "read" || want.includes(s));
+    await env.DB.prepare("UPDATE mcp_connections SET scopes = ? WHERE id = ? AND user_id = ?").bind(next.join(" "), m[1], user.id).run();
+    return json({ scopes: next });
+  }
+  if ((m = /^DELETE \/api\/connections\/(mcp_[a-z0-9]{16})$/.exec(route))) {
+    await env.DB.prepare("UPDATE mcp_connections SET revoked_at = ? WHERE id = ? AND user_id = ?").bind(new Date().toISOString(), m[1], user.id).run();
+    const { items } = await env.OAUTH_PROVIDER.listUserGrants(user.id);
+    for (const g of items) if ((g.metadata as Partial<McpProps>)?.connectionId === m[1]) await env.OAUTH_PROVIDER.revokeGrant(g.id, user.id);
+    return json({ revoked: true });
+  }
+  if ((m = /^POST \/api\/files\/(db_[a-z0-9]{16})$/.exec(route))) {
+    await requireRole(ctx, m[1], "editor");
+    return json(await saveImage(ctx, m[1], new Uint8Array(await limited(request, 10_000_000))));
+  }
+  if ((m = /^GET \/files\/(db_[a-z0-9]{16})\/(ast_[a-z0-9]{16})$/.exec(route))) {
+    await requireRole(ctx, m[1], "viewer");
+    const o = await env.FILES.get(`${m[1]}/${m[2]}`);
+    if (!o) return new Response(null, { status: 404 });
+    return new Response(o.body, { headers: { "content-type": o.httpMetadata?.contentType ?? "application/octet-stream", "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" } });
+  }
+  if ((m = /^GET \/api\/export\/(db_[a-z0-9]{16})$/.exec(route))) {
+    await requireRole(ctx, m[1], "viewer");
+    return new Response(await exportZip(ctx, m[1]), { headers: { "content-type": "application/zip", "content-disposition": `attachment; filename="database-${new Date().toISOString().slice(0, 10)}.zip"`, "cache-control": "no-store" } });
+  }
+  if (route === "POST /api/import") {
+    if (!user.can_create_database) throw new AppError("forbidden", "データベースを作る権限がありません");
+    return json(await importData(ctx, new Uint8Array(await limited(request, 70_000_000))));
+  }
+  return json({ error: { code: "not_found", message: "見つかりません" } }, 404);
+}
+
+async function limited(request: Request, max: number): Promise<ArrayBuffer> {
+  if (Number(request.headers.get("content-length") ?? 0) > max) throw new AppError("too_large", "ファイルが大きすぎます");
+  const b = await request.arrayBuffer();
+  if (b.byteLength > max) throw new AppError("too_large", "ファイルが大きすぎます");
+  return b;
+}
+
+let provider: { origin: string; p: OAuthProvider<WorkerEnv> } | undefined;
+function oauth(env: WorkerEnv): OAuthProvider<WorkerEnv> {
+  if (provider?.origin !== env.APP_ORIGIN) {
+    provider = {
+      origin: env.APP_ORIGIN,
+      p: new OAuthProvider<WorkerEnv>({
+        apiRoute: "/mcp", apiHandler: mcpHandler, defaultHandler: { fetch: (r: Request, e: WorkerEnv) => app(r, e) },
+        authorizeEndpoint: "/authorize", tokenEndpoint: "/token", clientRegistrationEndpoint: "/register",
+        scopesSupported: SCOPES, requiredScopes: ["read"], accessTokenTTL: 3600,
+        resourceMetadata: { resource: `${env.APP_ORIGIN}/mcp`, resource_name: "database-builder" },
+      }),
+    };
+  }
+  return provider.p;
+}
+
+/** 毎日の書き出し。D1のTime Travel（30日）とは別に、読み戻せる形でR2に残す。 */
+export async function nightly(env: WorkerEnv): Promise<void> {
+  const t = Date.now();
+  await env.DB.batch([env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(t), env.DB.prepare("DELETE FROM login_states WHERE expires_at < ?").bind(t)]);
+  const { results } = await env.DB.prepare("SELECT id FROM databases WHERE deleted_at IS NULL").all<{ id: string }>();
+  const day = (n: number) => new Date(t - n * 86400_000).toISOString().slice(0, 10);
+  for (const { id } of results) {
+    try {
+      await env.FILES.put(`backups/${day(0)}/${id}.json`, JSON.stringify(await exportData(env.DB, id)), { httpMetadata: { contentType: "application/json" } });
+    } catch (e) {
+      console.error("backup failed", id, e);
+    }
+  }
+  const old = await env.FILES.list({ prefix: "backups/" });
+  const drop = old.objects.map((o) => o.key).filter((k) => k.split("/")[1] < day(60));
+  if (drop.length) await env.FILES.delete(drop);
+}
+
+export default {
+  fetch: (request: Request, env: WorkerEnv, ctx: ExecutionContext) => oauth(env).fetch(request, env, ctx),
+  scheduled: (_e: ScheduledController, env: WorkerEnv, ctx: ExecutionContext) => ctx.waitUntil(nightly(env)),
+} satisfies ExportedHandler<WorkerEnv>;
