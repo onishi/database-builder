@@ -350,7 +350,7 @@ op({
   },
 });
 op({
-  name: "add_image", title: "画像をURLから追加", scope: "write", description: "画像のURLから取り込み、image 型の値に使うIDを返す。ページのURLではなく画像そのもののURLを渡す。", shape: { database_id, url: z.string().max(2000) },
+  name: "add_image", title: "画像をURLから追加", scope: "write", description: "画像のURLからコピーを保存し、image 型の値に使うIDを返す。ページのURLではなく画像そのもののURLを渡す。\nコピーせずURLのまま持つだけなら、このツールは使わず、write_records で image 型の値に https:// のURLを直接入れる。元のサイトから消えると困る画像や、直接の表示を断るサイトの画像はコピーを保存する。利用条件に注意し、迷うときは利用者に聞く。", shape: { database_id, url: z.string().max(2000) },
   async run(ctx, i) {
     const r = await safeFetch(ctx, i.url, { maxBytes: 10_000_000, accept: "image/*" });
     return saveImage(ctx, i.database_id, r.bytes, i.url);

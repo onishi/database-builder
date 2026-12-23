@@ -14,7 +14,7 @@ const fieldDef = z.object({
   type: z.enum(FIELD_TYPES),
   description: z.string().max(500).optional(),
   required: z.boolean().optional().describe("保存は止めず、未入力の一覧に出す"),
-  config: z.record(z.string(), z.any()).optional().describe("select: {options:[名前...], multiple}、number: {integer,unit,min,max}、text/url: {unique}、image: {multiple}、共通: {spoiler}"),
+  config: z.record(z.string(), z.any()).optional().describe("select: {options:[名前...], multiple}、number: {integer,unit,min,max}、text/url: {unique}、image: {multiple}（値は https:// の画像URLか add_image のID）、共通: {spoiler}"),
 });
 
 export const schemaOperation = z.discriminatedUnion("op", [

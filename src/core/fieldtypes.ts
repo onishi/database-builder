@@ -1,4 +1,5 @@
 import { newId, invalid, type Row } from "./base";
+import { assertPublicUrl } from "./fetch";
 import { normalize } from "../shared/text";
 
 export const FIELD_TYPES = ["text", "markdown", "number", "duration", "date", "datetime", "boolean", "select", "url", "image", "location"] as const;
@@ -76,6 +77,15 @@ const findOption = (config: Row, v: unknown) => {
   if (!o) throw invalid(`選択肢に「${s}」がありません。使えるもの：${(config.options ?? []).map((x: Row) => x.name).join("、") || "なし"}。必要なら update_schema で選択肢を足してください`);
   return o as Row;
 };
+
+/** 画面にそのまま埋め込むので、https の公開URLだけを通す */
+function imageUrl(raw: string): string {
+  if (!/^https?:/i.test(raw)) throw invalid("画像は、https:// で始まる画像のURLか、add_image が返す ast_ で始まるIDで指定してください");
+  const u = assertPublicUrl(raw);
+  if (u.protocol !== "https:") throw invalid("http:// の画像は画面に表示できません。https:// のURLを指定するか、コピーを保存してください");
+  if (u.href.length > 2000) throw invalid("URLが長すぎます");
+  return u.href;
+}
 
 export const TYPES: Record<FieldType, TypeModule> = {
   text: {
@@ -173,10 +183,14 @@ export const TYPES: Record<FieldType, TypeModule> = {
     },
     text: (v) => v,
   },
+  // 保存した画像（asset）か、ほかのサイトにある画像のURL（url）のどちらか
   image: {
     parse(v, c) {
-      const list = (Array.isArray(v) ? v : [v]).map((x) => (typeof x === "string" ? { asset: x, alt: "" } : { asset: String(x?.asset ?? ""), alt: String(x?.alt ?? "") }));
-      if (!list.every((x) => /^ast_[a-z0-9]{16}$/.test(x.asset))) throw invalid("画像は add_image が返す ast_ で始まるIDで指定してください");
+      const list = (Array.isArray(v) ? v : [v]).map((x) => {
+        const ref = String((typeof x === "string" ? x : (x?.asset ?? x?.url)) ?? "").trim();
+        const alt = typeof x === "string" ? "" : String(x?.alt ?? "");
+        return /^ast_[a-z0-9]{16}$/.test(ref) ? { asset: ref, alt } : { url: imageUrl(ref), alt };
+      });
       if (!c.multiple && list.length > 1) throw invalid("画像は1枚だけ指定できます");
       return list;
     },

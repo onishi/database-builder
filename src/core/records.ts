@@ -404,7 +404,7 @@ export function presentValues(fields: FieldDef[], props: Row): Row {
   return Object.fromEntries(fields.filter((f) => f.id in props).map((f) => [f.key, TYPES[f.type].present?.(props[f.id], f.config) ?? props[f.id]]));
 }
 export const firstImage = (s: Schema, tableId: string, props: Row): string | undefined => {
-  for (const f of fieldsOf(s, tableId)) if (f.type === "image" && !f.config.spoiler && props[f.id]?.[0]) return props[f.id][0].asset;
+  for (const f of fieldsOf(s, tableId)) if (f.type === "image" && !f.config.spoiler && props[f.id]?.[0]) return props[f.id][0].asset ?? props[f.id][0].url;
 };
 
 export async function presentRecords(db: D1Database, s: Schema, rows: Row[], o: { origin: string; body?: boolean; links?: boolean } = { origin: "" }): Promise<Row[]> {

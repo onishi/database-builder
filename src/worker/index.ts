@@ -33,7 +33,7 @@ async function app(request: Request, env: WorkerEnv): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
   const asset = await env.ASSETS.fetch(request);
   const res = new Response(asset.body, asset);
-  res.headers.set("content-security-policy", "default-src 'self'; img-src 'self' data: blob: https://cyberjapandata.gsi.go.jp; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.headers.set("content-security-policy", "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
   return res;
