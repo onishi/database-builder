@@ -65,18 +65,14 @@ function Compare({ x }: { x: Row }) {
   const db = useDb();
   const [only, setOnly] = useState(false);
   const { cols, rows } = x as { cols: Row[]; rows: Row[] };
-  const name = new Map(rows.map((r) => [r.id, r.title]));
   const sets = cols.map((c) => ({ in: new Set(c.diff?.in), out: new Set(c.diff?.out), moved: new Set(c.diff?.moved) }));
   const changed = rows.filter((r) => r.at.some((a: number[]) => !a.length));
   const years = new Set(cols.map((c) => String(c.by?.v ?? "").slice(0, 4)));
   const short = (c: Row) => { const d = c.by?.field.type === "date" && /^(\d+)-(\d+)-(\d+)$/.exec(c.by.v); return d ? <>{years.size > 1 && <small>{d[1]}</small>}{Number(d[2])}/{Number(d[3])}</> : c.by ? <Value f={c.by.field} v={c.by.v} /> : c.title; };
-  const list = (ids: string[], cls: string, sign: string) => ids.map((id) => <A key={id} className={`dif ${cls}`} href={`${db.base}/r/${id}`}>{sign} {name.get(id)}</A>);
   return <div className="compare">
     <div className="acts"><span className="key"><b className="in">4</b>前になかった</span><span className="key"><b className="mv">7</b>順番が変わった</span><span className="key"><b className="out">−</b>なくなった</span>{changed.length > 0 && <label className="check"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} />毎回あるものを隠す</label>}</div>
     <div className="scroll"><table><thead><tr><th scope="col"><small>数字は順番</small></th>{cols.map((c) => <th key={c.id} scope="col"><A href={`${db.base}/r/${c.id}`} title={c.title}>{short(c)}</A></th>)}</tr></thead>
       <tbody>{(only ? changed : rows).map((r) => <tr key={r.id}><th scope="row"><A href={`${db.base}/r/${r.id}`}>{r.title}</A></th>{r.at.map((a: number[], i: number) => { const s = sets[i]; const k = s.in.has(r.id) ? "in" : s.out.has(r.id) ? "out" : s.moved.has(r.id) ? "mv" : ""; return <td key={i} className={k} title={({ in: "前になかった", out: "なくなった", mv: "順番が変わった" } as Row)[k]}>{a.length ? a.join("・") : k ? "−" : ""}</td>; })}</tr>)}</tbody></table></div>
-    <ol className="difs">{cols.map((c) => <li key={c.id}><strong><A href={`${db.base}/r/${c.id}`}>{c.title}</A></strong><small>{c.size}件</small>
-      {c.diff && <div>{list(c.diff.in, "in", "＋")}{list(c.diff.out, "out", "−")}{!c.diff.in.length && !c.diff.out.length && <span>{c.diff.moved.length ? "中身は前と同じ" : "前とまったく同じ"}</span>}{c.diff.moved.length > 0 && <span>順番の変化 {c.diff.moved.length}件</span>}</div>}</li>)}</ol>
     {x.missing > 0 && <p className="hint">中身が登録されていない{x.missing}件は、比べていません。</p>}
   </div>;
 }

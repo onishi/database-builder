@@ -5,19 +5,20 @@ export function diffOrder(prev: string[], next: string[]): Diff {
   const [a, b] = [new Set(prev), new Set(next)];
   const at = new Map([...a].map((x, i) => [x, i]));
   const both = [...b].filter((x) => a.has(x));
-  // 順番を保っている最長の並び（最長増加部分列）に入らないものだけを、動いたとみなす
+  // 順番を保っている最長の並び（最長増加部分列）に入らないものだけを、動いたとみなす。同じ長さなら、番号も同じものを残す
+  const own = (x: string) => (prev.indexOf(x) === next.indexOf(x) ? 1.001 : 1);
   const best: number[] = [];
   const from: number[] = [];
   let end = -1;
   both.forEach((x, i) => {
-    best[i] = 1;
+    best[i] = own(x);
     from[i] = -1;
-    for (let j = 0; j < i; j++) if (at.get(both[j])! < at.get(x)! && best[j] + 1 > best[i]) (best[i] = best[j] + 1), (from[i] = j);
+    for (let j = 0; j < i; j++) if (at.get(both[j])! < at.get(x)! && best[j] + own(x) > best[i]) (best[i] = best[j] + own(x)), (from[i] = j);
     if (end < 0 || best[i] > best[end]) end = i;
   });
   const still = new Set<string>();
   for (let i = end; i >= 0; i = from[i]) still.add(both[i]);
-  return { in: [...b].filter((x) => !a.has(x)), out: [...a].filter((x) => !b.has(x)), moved: both.filter((x) => !still.has(x) && prev.indexOf(x) !== next.indexOf(x)) };
+  return { in: [...b].filter((x) => !a.has(x)), out: [...a].filter((x) => !b.has(x)), moved: both.filter((x) => !still.has(x)) };
 }
 
 /** 行の順番。各列の中での位置の平均で並べる */

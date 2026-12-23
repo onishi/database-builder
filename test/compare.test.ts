@@ -9,7 +9,8 @@ describe("並びの比較", () => {
     expect(diffOrder(["a", "b", "c"], ["x", "a", "c"])).toEqual({ in: ["x"], out: ["b"], moved: [] }); // 前に1つ入っただけでは、動いたとしない
     expect(diffOrder(["a", "b"], ["a", "b"])).toEqual({ in: [], out: [], moved: [] });
     expect(diffOrder(["a", "b", "a"], ["a", "b"])).toEqual({ in: [], out: [], moved: [] });
-    expect(diffOrder(["a", "b", "c"], ["c", "b", "a"]).moved).not.toContain("b"); // 番号が同じなら、動いたとしない
+    expect(diffOrder(["a", "b", "c"], ["c", "b", "a"]).moved).not.toContain("b"); // 番号が同じものを残す
+    expect(diffOrder(["x", "y", "p", "q"], ["x", "q", "p"])).toEqual({ in: [], out: ["y"], moved: ["q"] });
     expect(diffOrder([], ["a"])).toEqual({ in: ["a"], out: [], moved: [] });
   });
   it("行は、平均した位置の順", () => expect(meanOrder([["a", "b", "z"], ["a", "n", "b", "z"]])).toEqual(["a", "n", "b", "z"]));
