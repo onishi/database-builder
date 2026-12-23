@@ -36,6 +36,10 @@ describe("使える人", () => {
 });
 
 describe("HTTP", () => {
+  it("AIクライアントにサービス名を伝える", async () => {
+    const r = await req("/.well-known/oauth-protected-resource/mcp");
+    expect(await r.json()).toMatchObject({ resource: "https://app.test/mcp", resource_name: "Database Builder" });
+  });
   it("未ログイン、別オリジン、期限切れを拒む", async () => {
     expect((await req("/api/me")).status).toBe(401);
     const c = await makeCtx();

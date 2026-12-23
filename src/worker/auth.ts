@@ -7,7 +7,7 @@
 import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import * as oidc from "openid-client";
 import { newId, now, sha256, type Env, type Row, type Scope } from "../core/base";
-import { esc, notInvited, page } from "./pages";
+import { esc, notInvited, page, SERVICE } from "./pages";
 import { admit, toUser, type Identity, type User } from "./users";
 
 export type WorkerEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
@@ -154,7 +154,7 @@ export async function authorize(env: WorkerEnv, request: Request): Promise<Respo
     const h = `<input type="hidden" name="handle" value="${esc(handle)}">`;
     const boxes = SCOPES.map((s) => `<label><input type="checkbox" name="scope" value="${s}"${s === "destructive" ? "" : " checked"}${s === "read" ? " disabled" : ""}> ${SCOPE_TEXT[s][0]}<small>${SCOPE_TEXT[s][1]}</small></label>`).join("");
     return withHeaders(
-      page("AIクライアントの接続", `<p><strong>${esc(d.clientName ?? req.clientId)}</strong>（${esc(d.redirectHost)}）が、あなたのデータベースへの接続を求めています。心当たりがなければ拒否してください。</p>
+      page(`${SERVICE}への接続`, `<p><strong>${esc(d.clientName ?? req.clientId)}</strong>（${esc(d.redirectHost)}）が、${SERVICE}にあるあなたのデータベースへの接続を求めています。心当たりがなければ拒否してください。</p>
         <form method="post">${h}<input type="hidden" name="mode" value="allow">${boxes}<button>Wagaya Auth でログインして許可</button></form>
         <form method="post">${h}<input type="hidden" name="mode" value="deny"><button class="sub">拒否</button></form>`),
       headers,

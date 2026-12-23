@@ -1,3 +1,5 @@
+/** 利用者とAIクライアントに見せるサービス名 */
+export const SERVICE = "Database Builder";
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const STYLE = `:root{color-scheme:light dark}body{margin:0;font:16px/1.7 system-ui,"Hiragino Sans","Noto Sans JP",sans-serif;background:Canvas;color:CanvasText}
@@ -11,6 +13,6 @@ export function page(title: string, body: string, status = 200, headers = new He
   headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
   headers.set("x-content-type-options", "nosniff");
   headers.set("referrer-policy", "same-origin");
-  return new Response(`<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${STYLE}</style><main><h1>${esc(title)}</h1>${body}</main></html>`, { status, headers });
+  return new Response(`<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} - ${SERVICE}</title><style>${STYLE}</style><main><h1>${esc(title)}</h1>${body}</main></html>`, { status, headers });
 }
 export const notInvited = (headers?: Headers) => page("招待が必要です", "<p>このサービスは、所有者と招待された人だけが使えます。</p>", 403, headers);

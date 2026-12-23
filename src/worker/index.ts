@@ -4,6 +4,7 @@ import { OPS, saveImage } from "../core/ops";
 import { exportData, exportZip, importData } from "../core/portable";
 import { authorize, currentUser, login, loginCallback, logout, oauthCallback, SCOPES, type McpProps, type WorkerEnv } from "./auth";
 import { mcpHandler } from "./mcp";
+import { SERVICE } from "./pages";
 
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 const STATUS = { not_found: 404, forbidden: 403, invalid: 400, conflict: 409, too_large: 413, busy: 503 } as const;
@@ -111,7 +112,7 @@ function oauth(env: WorkerEnv): OAuthProvider<WorkerEnv> {
         apiRoute: "/mcp", apiHandler: mcpHandler, defaultHandler: { fetch: (r: Request, e: WorkerEnv) => app(r, e) },
         authorizeEndpoint: "/authorize", tokenEndpoint: "/token", clientRegistrationEndpoint: "/register",
         scopesSupported: SCOPES, requiredScopes: ["read"], accessTokenTTL: 3600,
-        resourceMetadata: { resource: `${env.APP_ORIGIN}/mcp`, resource_name: "database-builder" },
+        resourceMetadata: { resource: `${env.APP_ORIGIN}/mcp`, resource_name: SERVICE },
       }),
     };
   }
