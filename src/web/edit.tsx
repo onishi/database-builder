@@ -36,10 +36,10 @@ export function EditTable({ tableKey, newTitle }: { tableKey?: string; newTitle:
       {mode === "csv" && <CsvDialog t={t} onClose={() => setMode("")} />}
       {mode === "set" && <SetFieldDialog t={t} ids={[...sel]} Input={(p) => <FieldInput key={p.f.id} {...p} />} onClose={() => setMode("")} onDone={() => (setMode(""), setSel(new Set()))} />}
       <Pager deps={[db.id, t.id, dq, db.schema]} load={(cursor) => op("search_records", { database_id: db.id, table: t.id, query: dq, cursor, limit: 100 })}
-        render={(rs) => <div className="scroll"><table className="grid"><thead><tr><th><input type="checkbox" aria-label="すべて選ぶ" checked={rs.length > 0 && rs.every((r) => sel.has(r.id))} onChange={(e) => setSel(e.target.checked ? new Set(rs.map((r) => r.id)) : new Set())} /></th><th>名前</th>{cols.map((c) => <th key={c}>{columnName(db.schema, t, c)}</th>)}</tr></thead>
+        render={(rs) => <div className="scroll"><table className="grid fold"><thead><tr><th><input type="checkbox" aria-label="すべて選ぶ" checked={rs.length > 0 && rs.every((r) => sel.has(r.id))} onChange={(e) => setSel(e.target.checked ? new Set(rs.map((r) => r.id)) : new Set())} /></th><th>名前</th>{cols.map((c) => <th key={c}>{columnName(db.schema, t, c)}</th>)}</tr></thead>
           <tbody>{rs.map((r) => <tr key={r.id}><td><input type="checkbox" aria-label={`${r.title}を選ぶ`} checked={sel.has(r.id)} onChange={(e) => setSel((s) => { const n = new Set(s); e.target.checked ? n.add(r.id) : n.delete(r.id); return n; })} /></td>
             <th scope="row"><A href={`${db.base}/edit/r/${r.id}`}>{r.title}</A></th>
-            {cols.map((c) => { const f = t.fields.find((x: Row) => x.key === c); return <td key={c}>{f ? <Value f={f} v={r.values[c]} /> : r.links.filter((l: Row) => l.relation === relKey(c)?.rel.key && l.direction === "out").map((l: Row) => l.record.title).slice(0, 4).join("、")}</td>; })}</tr>)}</tbody></table></div>} />
+            {cols.map((c) => { const f = t.fields.find((x: Row) => x.key === c); return <td key={c} data-label={columnName(db.schema, t, c)}>{f ? <Value f={f} v={r.values[c]} /> : r.links.filter((l: Row) => l.relation === relKey(c)?.rel.key && l.direction === "out").map((l: Row) => l.record.title).slice(0, 4).join("、")}</td>; })}</tr>)}</tbody></table></div>} />
     </div>
   );
 }
