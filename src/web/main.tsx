@@ -19,7 +19,7 @@ function Home() {
   return (
     <main className="read"><div className="bar"><h1>データベース</h1><A className="btn" href="/account">AIの接続</A></div>
       <State s={s}>
-        <nav className="shelf big">{s.data?.databases.map((d: Row) => <A key={d.id} href={`/d/${d.id}`} style={{ ["--accent" as string]: d.theme.accent }}><strong>{d.theme.icon} {d.name}</strong><small>{d.description}</small><span>{d.record_count}件</span></A>)}</nav>
+        <nav className="shelf big">{s.data?.databases.map((d: Row) => <A key={d.id} href={`/d/${d.slug ?? d.id}`} style={{ ["--accent" as string]: d.theme.accent }}><strong>{d.theme.icon} {d.name}</strong><small>{d.description}</small><span>{d.record_count}件</span></A>)}</nav>
         {!s.data?.databases.length && !s.data?.can_create && <p className="empty">参加しているデータベースはありません。</p>}
         {s.data?.can_create && <form className="row new" onSubmit={async (e) => { e.preventDefault(); const r = await act("create_database", { name }); if (r) navigate(`/d/${r.database_id}/edit/schema`); }}>
           <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="新しいデータベースの名前（例：MCU辞典）" aria-label="新しいデータベースの名前" /><button className="primary" disabled={busy}>作る</button>
@@ -45,9 +45,17 @@ function Account({ me }: { me: Row }) {
   );
 }
 
-function Database({ id, rest, url }: { id: string; rest: string[]; url: URL }) {
+/** URLの短い名前から、データベースのIDを引く。名前を変えた後も、開いている画面は同じデータベースとして扱う */
+const slugs = new Map<string, string>();
+
+function Database({ id, at, rest, url }: { id: string; at: string; rest: string[]; url: URL }) {
   const s = useLoad(() => op("get_schema", { database_id: id }), [id]);
-  const ctx = useMemo(() => s.data && { id, schema: s.data, reload: s.reload }, [s.data, id]);
+  const slug: string | null = s.data?.database.slug ?? null;
+  const base = `/d/${slug ?? id}`;
+  if (slug) slugs.set(slug, id);
+  const ctx = useMemo(() => s.data && { id, base, schema: s.data, reload: s.reload }, [s.data, id, base]);
+  // IDや前の名前で開いたときは、今の名前のURLに直す
+  useEffect(() => { if (s.data && at !== (slug ?? id)) navigate(base + location.pathname.replace(/^\/d\/[^/]+/, "") + location.search + location.hash, true); }, [s.data, at, base]);
   const theme = useMemo(() => s.data?.database.theme ?? {}, [JSON.stringify(s.data?.database.theme)]);
   useEffect(() => {
     const r = document.documentElement;
@@ -61,7 +69,6 @@ function Database({ id, rest, url }: { id: string; rest: string[]; url: URL }) {
   const edit = a === "edit";
   useEffect(() => { if (s.data && a !== "r") document.title = s.data.database.name; }, [s.data, a]);
   if (!ctx) return <State s={s}>{null}</State>;
-  const base = `/d/${id}`;
   const canEdit = ctx.schema.role !== "viewer";
   const q = url.searchParams;
   let page;
@@ -91,7 +98,8 @@ function App() {
   const me = useLoad(() => call("/api/me"), []);
   const [a, id, ...rest] = url.pathname.split("/").filter(Boolean).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
   if (!me.data) return <State s={me}>{null}</State>;
-  if (a === "d" && id) return <Database key={id} id={id} rest={rest} url={url} />;
+  for (const [k, v] of Object.entries(me.data.slugs as Record<string, string>)) if (!slugs.has(k)) slugs.set(k, v);
+  if (a === "d" && id) return <Database key={slugs.get(id) ?? id} id={slugs.get(id) ?? id} at={id} rest={rest} url={url} />;
   return <><header className="top"><A className="name" href="/">database-builder</A><button onClick={() => fetch("/auth/logout", { method: "POST" }).then(() => (location.href = "/auth/login"))}>ログアウト</button></header>{a === "account" ? <Account me={me.data} /> : a ? <p className="empty">ページが見つかりません。</p> : <Home />}</>;
 }
 createRoot(document.getElementById("root")!).render(<Toasts><App /></Toasts>);

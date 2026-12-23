@@ -114,7 +114,7 @@ function DesignForm({ raw, tab }: { raw: Row; tab: string }) {
   const db = useDb();
   const { act, busy } = useAct();
   const { schema } = db;
-  const base = `/d/${db.id}/edit/design`;
+  const base = `${db.base}/edit/design`;
   const t = tableOf(schema, tab);
   const start = useMemo(() => ({
     theme: { ...schema.database.theme }, menu: raw.menu ?? null, top: raw.top ?? null, page: t ? (raw[`page.${t.id}`] ?? null) : null,
@@ -144,7 +144,7 @@ function DesignForm({ raw, tab }: { raw: Row; tab: string }) {
   return (
     <div>
       <div className="bar"><h1>見せ方</h1><button className="primary" disabled={busy || !dirty} onClick={save}>{busy ? "保存中…" : "保存"}</button></div>
-      <nav className="tabs"><A href={base} aria-current={tab === "theme" ? "page" : undefined}>色と書体</A><A href={`${base}/top`} aria-current={tab === "top" ? "page" : undefined}>トップとメニュー</A><A href={`/d/${db.id}/edit/views`}>一覧（ビュー）</A>{schema.tables.map((x: Row) => <A key={x.id} href={`${base}/${encodeURIComponent(x.key)}`} aria-current={t?.id === x.id ? "page" : undefined}>{x.name}のページ</A>)}</nav>
+      <nav className="tabs"><A href={base} aria-current={tab === "theme" ? "page" : undefined}>色と書体</A><A href={`${base}/top`} aria-current={tab === "top" ? "page" : undefined}>トップとメニュー</A><A href={`${db.base}/edit/views`}>一覧（ビュー）</A>{schema.tables.map((x: Row) => <A key={x.id} href={`${base}/${encodeURIComponent(x.key)}`} aria-current={t?.id === x.id ? "page" : undefined}>{x.name}のページ</A>)}</nav>
       <p className="hint">見せ方だけが変わり、データは変わりません。接続したAIに「作品のページの右側に監督を出して」のように頼んでも、同じ設定を変えられます。</p>
       <div className="design"><div>
         {tab === "theme" && <><section className="panel"><h2>全体</h2>{color("主な色", "accent", "#31506b")}{color("地の色", "paper", "#fbfbf9")}{color("見出しの色", "heading", "#22262a")}

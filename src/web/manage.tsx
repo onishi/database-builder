@@ -97,9 +97,9 @@ export function ViewsPage() {
   const first = (x: Row) => columns(x).slice(0, 3).map(([k]) => k);
   const shift = (list: Row[], i: number) => { const ids = list.map((x) => x.id); [ids[i], ids[i - 1]] = [ids[i - 1], ids[i]]; void act("update_views", { database_id: db.id, order: ids }, { done: "並べ替えました", after: db.reload }); };
   return (
-    <div><div className="bar"><h1>一覧の見せ方</h1><A className="btn" href={`/d/${db.id}/edit/design`}>色、トップ、詳細ページ</A>{db.schema.tables.length > 0 && <button className="primary" onClick={() => setE({ table_id: db.schema.tables[0].id, name: "", kind: "card", config: { fields: first(db.schema.tables[0]) } })}>ビューを追加</button>}</div>
+    <div><div className="bar"><h1>一覧の見せ方</h1><A className="btn" href={`${db.base}/edit/design`}>色、トップ、詳細ページ</A>{db.schema.tables.length > 0 && <button className="primary" onClick={() => setE({ table_id: db.schema.tables[0].id, name: "", kind: "card", config: { fields: first(db.schema.tables[0]) } })}>ビューを追加</button>}</div>
       <p>テーブルごとの見せ方を保存します。最初のビューが、閲覧画面で最初に開きます。</p>
-      <State s={s}>{db.schema.tables.map((x: Row) => { const vs = (s.data?.views ?? []).filter((v: Row) => v.table === x.key); return vs.length > 0 && <section key={x.id} className="panel"><h2>{x.name}</h2><table className="grid"><tbody>{vs.map((v: Row, i: number) => <tr key={v.id}><th scope="row"><button className="link" onClick={() => setE({ id: v.id, table_id: x.id, name: v.name, kind: v.kind, config: structuredClone(v.raw) })}>{v.name}</button></th><td>{KINDS.find(([k]) => k === v.kind)?.[1]}</td><td className="act"><button aria-label="上へ" disabled={!i} onClick={() => shift(vs, i)}>↑</button> <A href={`/d/${db.id}/t/${encodeURIComponent(v.table)}?v=${v.id}`}>見る</A></td></tr>)}</tbody></table></section>; })}</State>
+      <State s={s}>{db.schema.tables.map((x: Row) => { const vs = (s.data?.views ?? []).filter((v: Row) => v.table === x.key); return vs.length > 0 && <section key={x.id} className="panel"><h2>{x.name}</h2><table className="grid"><tbody>{vs.map((v: Row, i: number) => <tr key={v.id}><th scope="row"><button className="link" onClick={() => setE({ id: v.id, table_id: x.id, name: v.name, kind: v.kind, config: structuredClone(v.raw) })}>{v.name}</button></th><td>{KINDS.find(([k]) => k === v.kind)?.[1]}</td><td className="act"><button aria-label="上へ" disabled={!i} onClick={() => shift(vs, i)}>↑</button> <A href={`${db.base}/t/${encodeURIComponent(v.table)}?v=${v.id}`}>見る</A></td></tr>)}</tbody></table></section>; })}</State>
       {e && t && <Dialog title={e.id ? "ビューの設定" : "ビューを追加"} onClose={() => setE(null)}><form onSubmit={async (ev) => { ev.preventDefault(); if (await act("update_views", { database_id: db.id, save: [{ id: e.id, table: t.id, name: e.name, kind: e.kind, config: clean(e.config) }] }, { done: "見せ方を保存しました", after: db.reload })) setE(null); }}>
         <Text label="名前" required autoFocus v={e.name} set={(name) => setE({ ...e, name })} placeholder="公開順" />
         <label className="stack">テーブル<select disabled={!!e.id} value={t.id} onChange={(x) => { const n = tableOf(db.schema, x.target.value)!; setE({ ...e, table_id: n.id, config: { fields: first(n) } }); }}>{db.schema.tables.map((x: Row) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
@@ -127,7 +127,7 @@ export function HistoryPage({ target, source }: { target: string | null; source:
   const after = async () => { await s.reload(); await db.reload(); };
   const last = more.at(-1) ?? s.data;
   return (
-    <div><h1>履歴</h1>{(target || source) && <p>一部だけを表示しています。<A href={`/d/${db.id}/edit/history`}>すべて見る</A></p>}
+    <div><h1>履歴</h1>{(target || source) && <p>一部だけを表示しています。<A href={`${db.base}/edit/history`}>すべて見る</A></p>}
       <State s={s}>{!s.data?.change_sets.length && <p className="empty">まだ変更がありません。</p>}
         <ul className="history">{[...(s.data?.change_sets ?? []), ...more.flatMap((m) => m.change_sets)].map((c: Row) => <ChangeSet key={c.id} c={c} undo={(p) => act("revert_changes", { database_id: db.id, change_set_id: c.id, ...p }, { done: "取り消しました", after })} />)}</ul>
         {last?.next_before && <button className="more" onClick={async () => { const d = await op("list_changes", { ...q, before: last.next_before }); setMore((m) => [...m, d]); }}>さらに表示</button>}</State></div>
@@ -138,7 +138,7 @@ function ChangeSet({ c, undo }: { c: Row; undo: (p?: Row) => Promise<unknown> })
   const [d, set] = useState<Row | null>(null);
   return (
     <li><header><button className="link" aria-expanded={!!d} onClick={async () => set(d ? null : await op("list_changes", { database_id: db.id, change_set_id: c.id }))}>{c.summary}</button><small>{when(c.created_at)}・{c.user_name}・{ACTOR[c.actor]}{c.via === "mcp" && `（${c.client_name ?? "MCP"}）`}{c.change_count > 0 && `・${c.change_count}件`}{c.reverted && "・取り消し済み"}</small>{!c.reverted && c.change_count > 0 && <button onClick={() => undo()}>取り消す</button>}</header>
-      {d && <div className="diff">{d.changes.slice(0, 200).map((x: Row) => <div key={x.id + x.kind}><p><b>{KIND[x.kind]}</b> {x.type === "record" ? <A href={`/d/${db.id}/edit/r/${x.id}`}>{x.name}</A> : x.name} {d.changes.length > 1 && !c.reverted && <button onClick={() => undo({ target_ids: [x.id] })}>これだけ取り消す</button>}</p>
+      {d && <div className="diff">{d.changes.slice(0, 200).map((x: Row) => <div key={x.id + x.kind}><p><b>{KIND[x.kind]}</b> {x.type === "record" ? <A href={`${db.base}/edit/r/${x.id}`}>{x.name}</A> : x.name} {d.changes.length > 1 && !c.reverted && <button onClick={() => undo({ target_ids: [x.id] })}>これだけ取り消す</button>}</p>
         <table><tbody>{x.fields.filter((f: Row) => !["deleted_at", "position"].includes(f.key)).map((f: Row) => <tr key={f.key}><th>{f.label}</th><td>{f.before !== null && <del>{String(f.before).slice(0, 400)}</del>} {f.after !== null && <ins>{String(f.after).slice(0, 400)}</ins>}</td><td className="act">{x.kind === "updated" && x.fields.length > 1 && !c.reverted && <button onClick={() => undo({ target_ids: [x.id], fields: [f.key.replace(/^props\./, "")] })}>戻す</button>}</td></tr>)}</tbody></table></div>)}</div>}</li>
   );
 }
@@ -150,7 +150,7 @@ export function ReviewPage() {
   const s = useLoad(() => op("list_review_items", { database_id: db.id }), [db.id]);
   const items: Row[] = s.data?.items ?? [];
   const done = (ids: string[]) => act("resolve_review_items", { database_id: db.id, ids }, { after: s.reload });
-  const link = (r: Row) => <A href={`/d/${db.id}/edit/r/${r.id}`}>{r.title}</A>;
+  const link = (r: Row) => <A href={`${db.base}/edit/r/${r.id}`}>{r.title}</A>;
   return (
     <div><h1>要確認</h1><p>AIの取り込みで気になった点です。放置しても、そのまま使い続けられます。</p>
       <State s={s}>{!items.length && !s.data?.missing_required.length && <p className="empty">確認するものはありません。</p>}
@@ -158,7 +158,7 @@ export function ReviewPage() {
           <ul className="review">{xs.map((i) => <li key={i.id}>{i.record && link(i.record)}
             {k === "maybe_duplicate" && (i.detail.candidates ?? []).map((c: Row) => <span key={c.id}> ↔ {link(c)} <button onClick={() => act("merge_records", { database_id: db.id, keep_id: c.id, drop_id: i.record.id }, { done: "統合しました", after: async () => { await s.reload(); await db.reload(); } })}>「{c.title}」に統合</button></span>)}
             {k === "value_conflict" && <span>：{i.detail.label}{i.detail.candidate && ` の候補「${i.detail.candidate}」`}（{i.detail.source}）</span>}
-            {k === "field_candidate" && <span>{(i.detail.items ?? []).map((x: Row) => `${tableOf(db.schema, x.owner)?.name ?? x.owner}の「${x.field}」${x.option !== undefined ? `に選択肢「${x.option}」` : ""}`).filter((x: string, j: number, a: string[]) => a.indexOf(x) === j).join("、")}（{i.detail.source}） <A href={`/d/${db.id}/edit/schema`}>構造を変える</A></span>}
+            {k === "field_candidate" && <span>{(i.detail.items ?? []).map((x: Row) => `${tableOf(db.schema, x.owner)?.name ?? x.owner}の「${x.field}」${x.option !== undefined ? `に選択肢「${x.option}」` : ""}`).filter((x: string, j: number, a: string[]) => a.indexOf(x) === j).join("、")}（{i.detail.source}） <A href={`${db.base}/edit/schema`}>構造を変える</A></span>}
             {k === "unverified" && <small> {i.detail.source}：{i.detail.error}</small>}
             {k === "name_only" && <small> {i.detail.source}</small>} <button onClick={() => done([i.id])}>済み</button></li>)}</ul></section>; })}
         {s.data?.missing_required.map((m: Row) => <section className="panel" key={m.table + m.field}><header><h2>「{m.name}」が未入力<small>{m.records.length}{m.records.length === 50 && "+"}</small></h2></header><p>{m.records.map((r: Row, i: number) => <span key={r.id}>{i > 0 && "、"}{link(r)}</span>)}</p></section>)}</State></div>
@@ -173,7 +173,7 @@ export function SourcesPage() {
     <div><h1>出典</h1><State s={s}>{!s.data?.sources.length && <p className="empty">まだ出典がありません。AIにURLを渡して登録を頼むと、ここに並びます。</p>}
       <div className="scroll"><table className="grid"><tbody>{s.data?.sources.map((x: Row) => <tr key={x.id}><th scope="row">{x.url ? <a href={x.url} target="_blank" rel="noopener noreferrer">{x.title}</a> : x.title}</th>
         <td><select aria-label="信頼度" value={x.trust} onChange={(e) => act("update_source", { database_id: db.id, source_id: x.id, trust: e.target.value }, { done: "信頼度を変えました", after: s.reload })}><option value="official">公式</option><option value="general">一般</option><option value="personal">個人</option></select></td>
-        <td>採用 {x.adopted}・候補 {x.not_adopted}</td><td>{when(x.fetched_at)}</td><td className="act"><A href={`/d/${db.id}/edit/history?source=${x.id}`}>履歴</A> <button onClick={() => confirm(`「${x.title}」から入った値をすべて取り消しますか？`) && act("revert_changes", { database_id: db.id, source_id: x.id }, { done: "この出典から入った値を取り消しました", after: async () => { await s.reload(); await db.reload(); } })}>すべて取り消す</button></td></tr>)}</tbody></table></div></State></div>
+        <td>採用 {x.adopted}・候補 {x.not_adopted}</td><td>{when(x.fetched_at)}</td><td className="act"><A href={`${db.base}/edit/history?source=${x.id}`}>履歴</A> <button onClick={() => confirm(`「${x.title}」から入った値をすべて取り消しますか？`) && act("revert_changes", { database_id: db.id, source_id: x.id }, { done: "この出典から入った値を取り消しました", after: async () => { await s.reload(); await db.reload(); } })}>すべて取り消す</button></td></tr>)}</tbody></table></div></State></div>
   );
 }
 
@@ -197,12 +197,14 @@ export function SettingsPage() {
   const db = useDb();
   const { act, busy } = useAct();
   const { database } = db.schema;
-  const [d, set] = useState({ name: database.name, description: database.description });
+  const [d, set] = useState({ name: database.name, description: database.description, slug: database.slug ?? "" });
+  const owner = db.schema.role === "owner";
   return (
     <div><h1>設定</h1>
-      <form className="panel" onSubmit={(e) => (e.preventDefault(), void act("update_database", { database_id: db.id, ...d }, { done: "設定を保存しました", after: db.reload }))}>
+      <form className="panel" onSubmit={(e) => (e.preventDefault(), void act("update_database", { database_id: db.id, name: d.name, description: d.description, ...(owner ? { slug: d.slug.trim() || null } : {}) }, { done: "設定を保存しました", after: db.reload }))}>
         <Text label="名前" required v={d.name} set={(name) => set({ ...d, name })} /><Text label="説明" v={d.description} set={(description) => set({ ...d, description })} />
-        <p className="hint">色、書体、アイコンは「<A href={`/d/${db.id}/edit/design`}>見せ方</A>」で変えます。</p>
+        {owner && <><Text label="URLの名前（半角の英小文字、数字、ハイフン。例：lisa）" v={d.slug} set={(slug) => set({ ...d, slug })} /><p className="hint">{location.origin}/d/{d.slug.trim().toLowerCase() || db.id}　変えると、前の名前のURLでは開けなくなります。IDのURLはずっと使えます。</p></>}
+        <p className="hint">色、書体、アイコンは「<A href={`${db.base}/edit/design`}>見せ方</A>」で変えます。</p>
         <footer><button className="primary" disabled={busy}>保存</button></footer></form>
       <Members />
       <section className="panel"><h2>書き出し</h2><p>定義、データ、出典、画像、自分の記録をまとめたZIPです。ホームの「書き出しから作る」で読み込めます。ほかの参加者の記録は入りません。</p><a className="btn" href={`/api/export/${db.id}`}>ZIPをダウンロード</a></section>

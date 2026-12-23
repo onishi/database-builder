@@ -56,7 +56,10 @@ async function api(request: Request, env: WorkerEnv, url: URL): Promise<Response
     });
     return json(await op.run(ctx, body));
   }
-  if (route === "GET /api/me") return json({ user, mcp_url: `${env.APP_ORIGIN}/mcp` });
+  if (route === "GET /api/me") {
+    const { results } = await env.DB.prepare("SELECT d.slug, d.id FROM members m JOIN databases d ON d.id = m.database_id WHERE m.user_id = ? AND d.slug IS NOT NULL").bind(user.id).all<{ slug: string; id: string }>();
+    return json({ user, mcp_url: `${env.APP_ORIGIN}/mcp`, slugs: Object.fromEntries(results.map((d) => [d.slug, d.id])) });
+  }
   if (route === "GET /api/connections") {
     const { results } = await env.DB.prepare("SELECT id, client_name, scopes, created_at, last_used_at FROM mcp_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC").bind(user.id).all();
     return json({ connections: results });

@@ -181,7 +181,7 @@ export function SetFieldDialog({ t, ids, onClose, onDone, Input }: { t: Row; ids
   const empty = (f?: Row) => (f?.type === "select" && f.config.multiple ? [] : "");
   const [v, setV] = useState<any>(empty(fields[0]));
   const f = fields.find((x: Row) => x.key === k);
-  if (!f) return <Dialog title="まとめて変える" onClose={onClose}><p>変えられる項目がありません。<A href={`/d/${db.id}/edit/schema`}>構造を編集</A></p></Dialog>;
+  if (!f) return <Dialog title="まとめて変える" onClose={onClose}><p>変えられる項目がありません。<A href={`${db.base}/edit/schema`}>構造を編集</A></p></Dialog>;
   const value = v === "" || (Array.isArray(v) && !v.length) ? null : v;
   return <Dialog title={`${ids.length}件をまとめて変える`} onClose={onClose}><form onSubmit={async (e) => { e.preventDefault(); if (await act("write_records", { database_id: db.id, records: ids.map((id) => ({ id, values: { [k]: value } })) }, { done: `${ids.length}件を変えました`, after: db.reload })) onDone(); }}>
     <label className="stack">項目<select value={k} onChange={(e) => { setK(e.target.value); setV(empty(fields.find((x: Row) => x.key === e.target.value))); }}>{fields.map((x: Row) => <option key={x.id} value={x.key}>{x.name}</option>)}</select></label>

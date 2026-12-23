@@ -2,7 +2,7 @@
  * 閲覧画面の1ページ分の中身を組み立てる。
  * 画面はこれを描き、AIには同じものを文章にして返す（preview_page）。
  */
-import { notFound, type Ctx, type Row } from "./base";
+import { dbPath, notFound, type Ctx, type Row } from "./base";
 import { colorField, findView, hiddenOf, menuOf, pageOf, refOf, stepId, stepLabel, stepOf, topOf, viewOf, type Ref, type Scope, type Step } from "./design";
 import { TYPES, type FieldDef } from "./fieldtypes";
 import { firstImage, getRecords, listRecords, loadDictionary } from "./records";
@@ -369,7 +369,7 @@ export async function topPage(db: D1Database, s: Schema): Promise<Row> {
   const menu = await menuOf(db, s);
   const blocks = await Promise.all(list.map(async (x): Promise<Row> => {
     switch (x.type) {
-      case "text": return { type: "text", title: x.title, html: renderMarkdown(x.text, await loadDictionary(db, s), { field: "body", pins: [], href: (id) => `/d/${s.database.id}/r/${id}` }).html };
+      case "text": return { type: "text", title: x.title, html: renderMarkdown(x.text, await loadDictionary(db, s), { field: "body", pins: [], href: (id) => `${dbPath(s.database)}/r/${id}` }).html };
       case "tables": return { type: "tables", title: x.title, items: menu.map((m) => ({ ...m, count: m.table && !m.view ? (n.get(findTable(s, m.table).id) ?? 0) : undefined })) };
       case "view": { const v = findView(s, x.view); return { type: "view", title: x.title ?? v.name, more: { table: b.tables.get(v.table_id)!.key, view: v.id }, ...(await viewPage(db, s, v.table_id, { view: v.id, limit: x.limit ?? (["table", "card"].includes(v.kind) ? 12 : 200) })), page: undefined }; }
       case "recent": {

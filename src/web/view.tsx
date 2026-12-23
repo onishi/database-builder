@@ -25,8 +25,8 @@ export function Search({ q }: { q: string }) {
   return (
     <main className="read">
       <h1>検索</h1>
-      <form onSubmit={(e) => (e.preventDefault(), navigate(`/d/${db.id}/search?q=${encodeURIComponent(text)}`))}><input type="search" autoFocus value={text} onChange={(e) => set(e.target.value)} aria-label="検索" /></form>
-      {q && <Pager deps={[db.id, q]} load={(cursor) => op("search_records", { database_id: db.id, query: q, cursor })} render={(rs) => <ul className="results">{rs.map((r) => <li key={r.id}><A href={`/d/${db.id}/r/${r.id}`}>{r.title}</A> <span className="chip">{tableOf(db.schema, r.table)?.name}</span><p>{r.summary}</p></li>)}</ul>} />}
+      <form onSubmit={(e) => (e.preventDefault(), navigate(`${db.base}/search?q=${encodeURIComponent(text)}`))}><input type="search" autoFocus value={text} onChange={(e) => set(e.target.value)} aria-label="検索" /></form>
+      {q && <Pager deps={[db.id, q]} load={(cursor) => op("search_records", { database_id: db.id, query: q, cursor })} render={(rs) => <ul className="results">{rs.map((r) => <li key={r.id}><A href={`${db.base}/r/${r.id}`}>{r.title}</A> <span className="chip">{tableOf(db.schema, r.table)?.name}</span><p>{r.summary}</p></li>)}</ul>} />}
     </main>
   );
 }
@@ -66,7 +66,7 @@ export function Prose({ html, record, onPinned }: { html: string; record?: Row; 
       setPop({ ...at(a), items: await light(a.dataset.candidates.split(",")), pin: { surface: a.dataset.surface!, manual: a.dataset.manual === "1", field: a.dataset.field! } });
     } else if (a.dataset.missing !== undefined) {
       e.preventDefault();
-      navigate(`/d/${db.id}/edit?new=${encodeURIComponent(a.dataset.missing)}`);
+      navigate(`${db.base}/edit?new=${encodeURIComponent(a.dataset.missing)}`);
     } else if (!e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       setPop(null);
@@ -78,9 +78,9 @@ export function Prose({ html, record, onPinned }: { html: string; record?: Row; 
       <div className="prose" onClick={click} onMouseOver={over} onKeyDown={(e) => e.key === "Enter" && (e.target as Element).matches("a[data-candidates]") && click(e)} dangerouslySetInnerHTML={{ __html: html }} />
       {pop && (
         <div className="pop" style={{ left: pop.x, top: pop.y }}>
-          {pop.card && <A href={`/d/${db.id}/r/${pop.card.id}`}>{pop.card.image && <img src={fileUrl(db.id, pop.card.image)} alt="" />}<strong>{pop.card.title}</strong><small>{tableOf(db.schema, pop.card.table)?.name}</small><p>{pop.card.summary}</p></A>}
+          {pop.card && <A href={`${db.base}/r/${pop.card.id}`}>{pop.card.image && <img src={fileUrl(db.id, pop.card.image)} alt="" />}<strong>{pop.card.title}</strong><small>{tableOf(db.schema, pop.card.table)?.name}</small><p>{pop.card.summary}</p></A>}
           {pop.items && <><p>同じ名前のものが{pop.items.length}件あります</p><ul>{pop.items.map((r) => (
-            <li key={r.id}><A href={`/d/${db.id}/r/${r.id}`}>{r.title}<small>{tableOf(db.schema, r.table)?.name}　{r.summary}</small></A>
+            <li key={r.id}><A href={`${db.base}/r/${r.id}`}>{r.title}<small>{tableOf(db.schema, r.table)?.name}　{r.summary}</small></A>
               {record && <button onClick={async () => { const f = tableOf(db.schema, record.table)?.fields.find((x: Row) => x.id === pop.pin!.field)?.key ?? "body"; setPop(null); await act("write_records", { database_id: db.id, records: [{ id: record.id, pins: [{ ...pop.pin, field: f, to: r.id }] }] }, { done: "リンク先を決めました", after: onPinned }); }}>これに決める</button>}</li>))}</ul></>}
         </div>
       )}
@@ -104,7 +104,7 @@ export function RecordView({ id }: { id: string }) {
   useEffect(() => {
     if (!r) return;
     document.title = `${r.title} - ${db.schema.database.name}`;
-    if (r.id !== id) navigate(`/d/${db.id}/r/${r.id}`, true);
+    if (r.id !== id) navigate(`${db.base}/r/${r.id}`, true);
   }, [r]);
   if (s.error?.code === "not_found") return <p className="empty">このページは見つからないか、削除されています。</p>;
   return <State s={s}>{r && <RecordPage key={r.id} m={s.data!} reload={s.reload} />}</State>;

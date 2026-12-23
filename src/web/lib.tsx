@@ -152,7 +152,7 @@ export function State({ s, children }: { s: { data?: unknown; error?: ApiError }
 
 // ---------------------------------------------------------------- データベースの文脈
 
-export interface Db { id: string; schema: Row; reload: () => Promise<void> }
+export interface Db { id: string; /** /d/lisa のような、このデータベースのURL */ base: string; schema: Row; reload: () => Promise<void> }
 export const DbCtx = createContext<Db>(null as unknown as Db);
 export const useDb = () => useContext(DbCtx);
 export const tableOf = (s: Row, k?: string): Row | undefined => s.tables.find((t: Row) => t.key === k || t.id === k);
