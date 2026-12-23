@@ -573,8 +573,12 @@ export async function getRecords(ctx: Ctx, databaseId: string, ids: string[], o:
       const href = (id: string) => `/d/${databaseId}/r/${id}`;
       p.html = Object.fromEntries(documentsOf(s, r).map((d) => [s.fields.find((f) => f.id === d.field)?.key ?? d.field, renderMarkdown(d.text, dict!, { field: d.field, pins: r.pins, selfId: r.id, href }).html]));
     }
-    if (o.backlinks) p.backlinks = await backlinks(db, s, dict!, r);
-    if (o.citations !== false) p.citations = await citationsOf(db, s, r.id, out[i].links.map((l: Row) => l.relation_id));
+    const [from, cited] = await Promise.all([
+      o.backlinks ? backlinks(db, s, dict!, r) : undefined,
+      o.citations !== false ? citationsOf(db, s, r.id, out[i].links.map((l: Row) => l.relation_id)) : undefined,
+    ]);
+    if (from) p.backlinks = from;
+    if (cited) p.citations = cited;
   }
   return { records: out, ...(rows.length < new Set(ids).size ? { missing: ids.filter((id) => !rows.some((r) => r.id === id)) } : {}) };
 }
@@ -586,7 +590,7 @@ function linksFrom(s: Schema, dict: Dictionary, x: Row): Map<string, "manual" | 
   let out = cache.get(x.id);
   if (!out) {
     out = new Map();
-    for (const d of documentsOf(s, x)) for (const h of renderMarkdown(d.text, dict, { field: d.field, pins: x.pins, selfId: x.id }).hits) if (h.to.length === 1 && out.get(h.to[0]) !== "manual") out.set(h.to[0], h.manual ? "manual" : "auto");
+    for (const d of documentsOf(s, x)) for (const h of renderMarkdown(d.text, dict, { field: d.field, pins: x.pins, selfId: x.id, hitsOnly: true }).hits) if (h.to.length === 1 && out.get(h.to[0]) !== "manual") out.set(h.to[0], h.manual ? "manual" : "auto");
     cache.set(x.id, out);
   }
   return out;

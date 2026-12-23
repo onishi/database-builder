@@ -1,11 +1,31 @@
+const COMBINING = /[\uFF9E\uFF9F\u3099\u309A]/;
+// 同じ文字が何度も出るので、1文字ごとの変換結果を覚えておく
+const folded = new Map<string, string>();
+function fold(c: string): string {
+  let n = folded.get(c);
+  if (n === undefined) {
+    n = c.normalize("NFKC").toLowerCase().replace(/\s/g, " ");
+    if (folded.size > 20000) folded.clear();
+    folded.set(c, n);
+  }
+  return n;
+}
+
 /** 照合・検索用の正規化。元の文字列の位置へ戻せるよう、対応表も返す。 */
 export function normalizeWithMap(s: string): { text: string; map: number[] } {
   let text = "";
   const map: number[] = [];
-  for (const m of s.matchAll(/[\s\S][\uFF9E\uFF9F\u3099\u309A]?/gu)) {
-    const n = m[0].normalize("NFKC").toLowerCase().replace(/\s/g, " ");
-    for (let i = 0; i < n.length; i++) map.push(m.index);
+  const marks = COMBINING.test(s);
+  for (let i = 0; i < s.length; ) {
+    let c = s[i];
+    const code = s.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) c = String.fromCodePoint(s.codePointAt(i)!);
+    // 濁点が別の文字になっているときは、前の文字と合わせて1文字として扱う
+    if (marks && COMBINING.test(s[i + c.length] ?? "")) c += s[i + c.length];
+    const n = fold(c);
+    for (let k = 0; k < n.length; k++) map.push(i);
     text += n;
+    i += c.length;
   }
   map.push(s.length);
   return { text, map };
