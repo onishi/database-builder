@@ -39,7 +39,7 @@ function cell(s: Schema, r: Row, key: string, links: Row[]): string {
   const f = s.fields.find((x) => x.id === key)!;
   const v = r.props[key];
   if (isEmpty(v)) return "";
-  return f.type === "boolean" ? (v ? "はい" : "いいえ") : f.type === "image" ? v.map((x: Row) => x.asset).join("、") : TYPES[f.type].text(v, f.config);
+  return f.type === "boolean" ? (v ? "はい" : "いいえ") : f.type === "image" ? v.map((x: Row) => x.asset ?? x.url).join("、") : TYPES[f.type].text(v, f.config);
 }
 const pick = (links: Row[], r: Row, key: string) => { const [rt, dir] = key.split(":"); return links.filter((l) => l.rt === rt && (dir === "in" ? l.to_id : l.from_id) === r.id); };
 
@@ -138,7 +138,7 @@ export async function writeTable(tx: Tx, i: { table: string; rows: TableRow[]; m
           else ls.push({ relation: key, to: target(n, rel.otherTable, w.title), position: order ? p + 1 : ++last });
         });
       } else if (key === "aliases") inp.aliases = split(v).map((a) => (a.startsWith("-") ? { name: a.slice(1), autolink: false } : { name: a, autolink: true }));
-      else if (key.startsWith("fld_")) (inp.values ??= {})[key] = v === "" ? null : s.fields.find((f) => f.id === key)!.type === "image" ? v.split(/[、,\s]+/) : v;
+      else if (key.startsWith("fld_")) (inp.values ??= {})[key] = v === "" ? null : s.fields.find((f) => f.id === key)!.type === "image" ? v.split(/[、\s]+|,(?=\s*(?:ast_|https?:))/).filter(Boolean) : v;
       else if (key === "title" && !v) throw at(n, "名前は空にできません");
       else inp[key] = v;
     }

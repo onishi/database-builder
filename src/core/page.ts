@@ -323,7 +323,7 @@ export async function viewPage(db: D1Database, s: Schema, tableRef: string, q: V
   let no = offset;
   const items = rows.map((r) => {
     const it = b.item(r);
-    if (imageField) it.image = imageField.config.spoiler ? undefined : r.props[imageField.id]?.[0]?.asset;
+    if (imageField) it.image = imageField.config.spoiler ? undefined : (r.props[imageField.id]?.[0]?.asset ?? r.props[imageField.id]?.[0]?.url);
     let n = 0;
     return {
       ...it, reading: r.reading, ...(g ? { group: label(r) } : {}), ...(c.numbered ? { no: ++no } : {}),
@@ -412,7 +412,7 @@ const cellText = (c: Row): string => {
   if (c.spoiler) return `${c.label}：${HIDDEN}`;
   if (c.items) return `${c.label}：${c.items.slice(0, 5).map((x: Row) => x.title).join("、")}${(c.total ?? c.items.length) > 5 ? `ほか計${c.total ?? c.items.length}件` : ""}`;
   const v = c.v;
-  return `${c.label}：${Array.isArray(v) ? v.map((x) => x.asset ?? x).join("、") : v && typeof v === "object" ? (v.value ?? `${v.lat},${v.lng}`) : v}`;
+  return `${c.label}：${Array.isArray(v) ? v.map((x) => x.asset ?? x.url ?? x).join("、") : v && typeof v === "object" ? (v.value ?? `${v.lat},${v.lng}`) : v}`;
 };
 const itemText = (x: Row): string => `${x.no ? `${x.no}. ` : ""}${x.spoiler ? HIDDEN : x.title}${x.current ? "（このページ）" : ""}${x.count !== undefined ? `［${x.count}］` : ""}${x.mark ? `〔${x.mark}${x.color ? ` ${x.color}` : ""}〕` : ""}${(x.cells ?? []).filter(Boolean).length ? `（${x.cells.filter(Boolean).map(cellText).join("／")}）` : ""}`;
 const some = (xs: Row[], n = 5) => `${xs.slice(0, n).map((x) => `  - ${itemText(x)}`).join("\n")}${xs.length > n ? `\n  - ほか${xs.length - n}件` : ""}`;

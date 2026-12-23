@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { A, fileUrl, navigate, op, relationsFor, State, tableOf, useAct, useDb, useLoad, when, type Row } from "./lib";
+import { A, Img, navigate, op, relationsFor, State, tableOf, useAct, useDb, useLoad, when, type Row } from "./lib";
 import { RecordPage, TopPage } from "./page";
 
 export const columnName = (s: Row, t: Row, key: string): string => t.fields.find((x: Row) => x.key === key)?.name ?? relationsFor(s, t).find((x) => x.rel.key === key || x.rel.id === key || x.label === key)?.label ?? key;
@@ -78,7 +78,7 @@ export function Prose({ html, record, onPinned }: { html: string; record?: Row; 
       <div className="prose" onClick={click} onMouseOver={over} onKeyDown={(e) => e.key === "Enter" && (e.target as Element).matches("a[data-candidates]") && click(e)} dangerouslySetInnerHTML={{ __html: html }} />
       {pop && (
         <div className="pop" style={{ left: pop.x, top: pop.y }}>
-          {pop.card && <A href={`${db.base}/r/${pop.card.id}`}>{pop.card.image && <img src={fileUrl(db.id, pop.card.image)} alt="" />}<strong>{pop.card.title}</strong><small>{tableOf(db.schema, pop.card.table)?.name}</small><p>{pop.card.summary}</p></A>}
+          {pop.card && <A href={`${db.base}/r/${pop.card.id}`}>{pop.card.image && <Img of={pop.card.image} />}<strong>{pop.card.title}</strong><small>{tableOf(db.schema, pop.card.table)?.name}</small><p>{pop.card.summary}</p></A>}
           {pop.items && <><p>同じ名前のものが{pop.items.length}件あります</p><ul>{pop.items.map((r) => (
             <li key={r.id}><A href={`${db.base}/r/${r.id}`}>{r.title}<small>{tableOf(db.schema, r.table)?.name}　{r.summary}</small></A>
               {record && <button onClick={async () => { const f = tableOf(db.schema, record.table)?.fields.find((x: Row) => x.id === pop.pin!.field)?.key ?? "body"; setPop(null); await act("write_records", { database_id: db.id, records: [{ id: record.id, pins: [{ ...pop.pin, field: f, to: r.id }] }] }, { done: "リンク先を決めました", after: onPinned }); }}>これに決める</button>}</li>))}</ul></>}

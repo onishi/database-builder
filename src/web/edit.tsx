@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { A, call, clearUnsaved, duration, fileUrl, navigate, op, relationsFor, State, tableOf, useAct, useDb, useLoad, useToast, useUnsaved, Value, type Row } from "./lib";
+import { A, call, clearUnsaved, duration, imageRef, Img, navigate, op, relationsFor, State, tableOf, useAct, useDb, useLoad, useToast, useUnsaved, Value, type Row } from "./lib";
 import { CitationDialog, CsvDialog, downloadCsv, GridEdit, PasteDialog, SetFieldDialog } from "./bulk";
 import { LocationInput } from "./map";
 import { defaultColumns, columnName, Pager, Prose, VERIFY } from "./view";
@@ -39,7 +39,7 @@ export function EditTable({ tableKey, newTitle }: { tableKey?: string; newTitle:
         render={(rs) => <div className="scroll"><table className="grid"><thead><tr><th><input type="checkbox" aria-label="すべて選ぶ" checked={rs.length > 0 && rs.every((r) => sel.has(r.id))} onChange={(e) => setSel(e.target.checked ? new Set(rs.map((r) => r.id)) : new Set())} /></th><th>名前</th>{cols.map((c) => <th key={c}>{columnName(db.schema, t, c)}</th>)}</tr></thead>
           <tbody>{rs.map((r) => <tr key={r.id}><td><input type="checkbox" aria-label={`${r.title}を選ぶ`} checked={sel.has(r.id)} onChange={(e) => setSel((s) => { const n = new Set(s); e.target.checked ? n.add(r.id) : n.delete(r.id); return n; })} /></td>
             <th scope="row"><A href={`${db.base}/edit/r/${r.id}`}>{r.title}</A></th>
-            {cols.map((c) => { const f = t.fields.find((x: Row) => x.key === c); return <td key={c}>{f ? <Value f={f} v={r.values[c]} db={db.id} /> : r.links.filter((l: Row) => l.relation === relKey(c)?.rel.key && l.direction === "out").map((l: Row) => l.record.title).slice(0, 4).join("、")}</td>; })}</tr>)}</tbody></table></div>} />
+            {cols.map((c) => { const f = t.fields.find((x: Row) => x.key === c); return <td key={c}>{f ? <Value f={f} v={r.values[c]} /> : r.links.filter((l: Row) => l.relation === relKey(c)?.rel.key && l.direction === "out").map((l: Row) => l.record.title).slice(0, 4).join("、")}</td>; })}</tr>)}</tbody></table></div>} />
     </div>
   );
 }
@@ -55,22 +55,42 @@ const toInput = (f: Row, v: any): any => {
 };
 const fromInput = (v: any) => (v === "" || (Array.isArray(v) && !v.length) ? null : v);
 
-export function FieldInput({ f, v, set, id }: { f: Row; v: any; set: (v: any) => void; id: string }) {
+/** 画像。手元のファイルを送る、URLのまま持つ、URLからコピーを保存する、の3通り */
+function ImageInput({ id, v, set, multiple }: { id: string; v: Row[]; set: (v: Row[]) => void; multiple: boolean }) {
   const db = useDb();
   const toast = useToast();
-  const [up, setUp] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [url, setUrl] = useState("");
+  const run = async (fn: () => Promise<void>) => { setBusy(true); try { await fn(); } catch (x) { toast({ text: (x as Error).message, error: true }); } finally { setBusy(false); } };
+  const copy = async (from: string) => (await op("add_image", { database_id: db.id, url: from })).asset_id as string;
+  const add = (x: Row) => { set([...v.filter((y) => imageRef(y) !== imageRef(x)), { ...x, alt: "" }]); setUrl(""); };
+  const link = () => {
+    const u = URL.parse(url.trim());
+    if (u?.protocol === "https:") add({ url: u.href });
+    else toast({ text: u?.protocol === "http:" ? "http:// の画像は表示できません。「コピーを保存」を使ってください" : "https:// で始まる、画像そのもののURLを入れてください", error: true });
+  };
+  return (
+    <div className="imgs" id={id}>
+      {v.map((x, i) => <figure key={imageRef(x)}><Img of={imageRef(x)} alt={x.alt} /><input value={x.alt} placeholder="画像の説明" aria-label="画像の説明" onChange={(e) => set(v.map((y, j) => (i === j ? { ...y, alt: e.target.value } : y)))} />
+        {x.url && <small title={x.url}>{new URL(x.url).hostname} の画像</small>}
+        {x.url && <button type="button" disabled={busy} onClick={() => run(async () => { const asset = await copy(x.url); set(v.map((y, j) => (i === j ? { asset, alt: y.alt } : y))); })}>コピーを保存</button>}
+        <button type="button" onClick={() => set(v.filter((_, j) => j !== i))}>外す</button></figure>)}
+      {(multiple || !v.length) && <div className="addimg">
+        <label className="btn">{busy ? "処理中…" : "ファイルを選ぶ"}<input type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/avif" disabled={busy} onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void run(async () => add({ asset: (await call(`/api/files/${db.id}`, { method: "POST", body: file })).asset_id })); }} /></label>
+        <div className="row"><input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" placeholder="https://… 画像のURL" aria-label="画像のURL" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (url.trim()) link(); } }} />
+          <button type="button" disabled={busy || !url.trim()} onClick={link}>URLのまま使う</button><button type="button" disabled={busy || !url.trim()} onClick={() => run(async () => add({ asset: await copy(url.trim()) }))}>コピーを保存</button></div>
+        <p className="hint">「URLのまま」は元のサイトから直接表示します。元の画像が消えると見られなくなり、見る人の接続元が元のサイトに伝わります。</p></div>}
+    </div>);
+}
+
+export function FieldInput({ f, v, set, id }: { f: Row; v: any; set: (v: any) => void; id: string }) {
   switch (f.type) {
     case "markdown": return <MarkdownInput id={id} v={v} set={set} />;
     case "boolean": return <select id={id} value={v} onChange={(e) => set(e.target.value)}><option value="">未入力</option><option value="true">{f.config.true_label || "はい"}</option><option value="false">{f.config.false_label || "いいえ"}</option></select>;
     case "select": return f.config.multiple
       ? <div className="checks" id={id}>{(f.config.options ?? []).map((o: Row) => <label key={o.id}><input type="checkbox" checked={v.includes(o.name)} onChange={(e) => set(e.target.checked ? [...v, o.name] : v.filter((x: string) => x !== o.name))} />{o.name}</label>)}</div>
       : <select id={id} value={v} onChange={(e) => set(e.target.value)}><option value="">未入力</option>{(f.config.options ?? []).map((o: Row) => <option key={o.id}>{o.name}</option>)}</select>;
-    case "image": return (
-      <div className="imgs" id={id}>{v.map((x: Row, i: number) => <figure key={x.asset}><img src={fileUrl(db.id, x.asset)} alt={x.alt} /><input value={x.alt} placeholder="画像の説明" aria-label="画像の説明" onChange={(e) => set(v.map((y: Row, j: number) => (i === j ? { ...y, alt: e.target.value } : y)))} /><button type="button" onClick={() => set(v.filter((_: Row, j: number) => j !== i))}>外す</button></figure>)}
-        {(f.config.multiple || !v.length) && <label className="btn">{up ? "送信中…" : "画像を選ぶ"}<input type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/avif" disabled={up} onChange={async (e) => {
-          const file = e.target.files?.[0]; if (!file) return; setUp(true);
-          try { const r = await call(`/api/files/${db.id}`, { method: "POST", body: file }); set([...v, { asset: r.asset_id, alt: "" }]); } catch (x) { toast({ text: (x as Error).message, error: true }); } finally { setUp(false); }
-        }} /></label>}</div>);
+    case "image": return <ImageInput id={id} v={v} set={set} multiple={!!f.config.multiple} />;
     case "location": return <LocationInput id={id} v={v} set={set} />;
     case "datetime": return <input id={id} type="datetime-local" value={v} onChange={(e) => set(e.target.value)} />;
     default: return <input id={id} value={v} onChange={(e) => set(e.target.value)} inputMode={f.type === "number" ? "decimal" : f.type === "url" ? "url" : undefined}
@@ -219,5 +239,5 @@ function RecordForm({ r, table: t, initialTitle, reload }: { r?: Row; table?: Ro
 function Candidate({ c, f, dirty, after }: { c: Row; f: Row; dirty: boolean; after: () => Promise<void> }) {
   const db = useDb();
   const { act } = useAct();
-  return <span className="cand">別の値：<Value f={f} v={c.value} db={db.id} />（{c.source.title}・{VERIFY[c.verification]}）{c.verification !== "mismatch" && <button type="button" disabled={dirty} title={dirty ? "先に保存してください" : undefined} onClick={() => act("adopt_citation", { database_id: db.id, citation_id: c.id }, { done: "値を切り替えました", after })}>この値にする</button>}</span>;
+  return <span className="cand">別の値：<Value f={f} v={c.value} />（{c.source.title}・{VERIFY[c.verification]}）{c.verification !== "mismatch" && <button type="button" disabled={dirty} title={dirty ? "先に保存してください" : undefined} onClick={() => act("adopt_citation", { database_id: db.id, citation_id: c.id }, { done: "値を切り替えました", after })}>この値にする</button>}</span>;
 }

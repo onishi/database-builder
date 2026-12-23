@@ -162,7 +162,16 @@ export const relationsFor = (s: Row, table: Row): { rel: Row; dir: "out" | "in";
     ...(r.from_table_id === table.id ? [{ rel: r, dir: "out" as const, label: r.name, other: tableOf(s, r.to)! }] : []),
     ...(r.to_table_id === table.id ? [{ rel: r, dir: "in" as const, label: r.inverse_name, other: tableOf(s, r.from)! }] : []),
   ]);
-export const fileUrl = (db: string, asset: string) => `/files/${db}/${asset}`;
+/** 保存した画像のIDか、ほかのサイトの画像のURL */
+export const fileUrl = (db: string, ref: string) => (ref.startsWith("https://") ? ref : `/files/${db}/${ref}`);
+export const imageRef = (x: Row): string => x.asset ?? x.url ?? "";
+/** 画像。ほかのサイトの画像は消えることがあるので、読めなければそう表示する */
+export function Img({ of, alt = "", className, lazy }: { of: string; alt?: string; className?: string; lazy?: boolean }) {
+  const db = useDb();
+  const [bad, setBad] = useState("");
+  if (bad === of) return <span className={`noimg broken ${className ?? ""}`} role="img" aria-label={alt || "画像"}>画像を読み込めません</span>;
+  return <img className={className} src={fileUrl(db.id, of)} alt={alt} loading={lazy ? "lazy" : undefined} referrerPolicy="no-referrer" onError={() => setBad(of)} />;
+}
 export const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 export const duration = (v: number) => {
   const p = (n: number) => String(n).padStart(2, "0");
@@ -171,7 +180,7 @@ export const duration = (v: number) => {
 export const mapUrl = (v: Row) => `https://www.openstreetmap.org/?mlat=${v.lat}&mlon=${v.lng}#map=16/${v.lat}/${v.lng}`;
 export const TYPE_NAMES: Record<string, string> = { text: "短文", markdown: "長文（Markdown）", number: "数値", duration: "長さ（時間）", date: "日付", datetime: "日時", boolean: "はい/いいえ", select: "選択肢", url: "リンク", image: "画像", location: "場所（地図）" };
 
-export function Value({ f, v, db }: { f: Row; v: any; db: string }): ReactNode {
+export function Value({ f, v }: { f: Row; v: any }): ReactNode {
   if (v === undefined) return null;
   switch (f.type) {
     case "number": return <>{Number(v).toLocaleString("ja-JP", { useGrouping: !!f.config.unit, maximumFractionDigits: 10 })}{f.config.unit ?? ""}</>;
@@ -184,7 +193,7 @@ export function Value({ f, v, db }: { f: Row; v: any; db: string }): ReactNode {
     case "boolean": return <>{v ? f.config.true_label || "はい" : f.config.false_label || "いいえ"}</>;
     case "select": return <>{(Array.isArray(v) ? v : [v]).map((x) => <span key={x} className="chip">{x}</span>)}</>;
     case "url": return <a href={v} target="_blank" rel="noopener noreferrer">{v.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 50)}</a>;
-    case "image": return <>{v.map((x: Row) => <img key={x.asset} className="thumb" src={fileUrl(db, x.asset)} alt={x.alt} loading="lazy" />)}</>;
+    case "image": return <>{v.map((x: Row) => <Img key={imageRef(x)} className="thumb" of={imageRef(x)} alt={x.alt} lazy />)}</>;
     case "location": return <a href={mapUrl(v)} target="_blank" rel="noopener noreferrer">{v.address || `${v.lat}, ${v.lng}`}</a>;
     default: return <>{String(v)}</>;
   }

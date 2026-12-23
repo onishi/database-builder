@@ -1,6 +1,6 @@
 /** サーバーが組み立てたページ（src/core/page.ts）を描く */
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { A, fileUrl, navigate, op, Spoiler, State, tableOf, useDb, useLoad, Value, when, type Row } from "./lib";
+import { A, fileUrl, imageRef, Img, navigate, op, Spoiler, State, tableOf, useDb, useLoad, Value, when, type Row } from "./lib";
 import { MapView } from "./map";
 import { NoteBlock } from "./note";
 import { Prose, Sources } from "./view";
@@ -18,7 +18,7 @@ function Cell({ c, label }: { c: Row; label?: boolean }) {
   const body = c.items
     ? <>{c.items.map((x: Row, i: number) => <span key={x.id}>{i > 0 && "、"}<A href={href(db.base, x)}>{x.title}</A></span>)}{c.total > c.items.length && ` ほか${c.total - c.items.length}件`}</>
     : c.colors ? <>{[c.v].flat().map((v: string) => <span key={v} className={c.colors[v] ? "chip painted" : "chip"} style={paint(c.colors[v])}>{v}</span>)}</>
-    : <Value f={c.field} v={c.v} db={db.id} />;
+    : <Value f={c.field} v={c.v} />;
   return <>{label && <i>{c.label}</i>}<Spoiler on={!!c.spoiler}>{body}</Spoiler></>;
 }
 
@@ -40,7 +40,7 @@ export function ItemCard({ x, sub }: { x: Row; sub?: ReactNode }) {
   const cells = (x.cells ?? []).filter(Boolean);
   return (
     <A className="card" style={paint(x.color)} href={href(db.base, x)}>
-      {x.image ? <img src={fileUrl(db.id, x.image)} alt="" loading="lazy" /> : <span className={x.color ? "noimg painted" : "noimg"} aria-hidden>{[...x.title][0]}</span>}
+      {x.image ? <Img of={x.image} lazy /> : <span className={x.color ? "noimg painted" : "noimg"} aria-hidden>{[...x.title][0]}</span>}
       <strong>{x.title}</strong>
       <small>{sub ?? (cells.length ? cells.map((c: Row, i: number) => <span key={i} className="line">{c.items ? c.items.map((y: Row) => y.title).join("、") : <Cell c={c} />}</span>) : x.summary)}</small>
     </A>
@@ -77,7 +77,7 @@ function Block({ x, m, side, reload }: { x: Row; m: Row; side?: boolean; reload:
   switch (x.type) {
     case "body": return <div className="block"><Prose html={r.html.body} record={r} onPinned={reload} /></div>;
     case "text": return wrap(x.title, <Spoiler on={x.spoiler}>{x.plain !== undefined ? <p>{x.plain}</p> : <Prose html={r.html[x.key]} record={r} onPinned={reload} />}</Spoiler>);
-    case "images": return <div className="block pics">{x.cells.map((c: Row) => <Spoiler key={c.key} on={!!c.spoiler}>{c.v.map((i: Row) => <a key={i.asset} href={fileUrl(db.id, i.asset)} target="_blank" rel="noreferrer"><img src={fileUrl(db.id, i.asset)} alt={i.alt || r.title} /></a>)}</Spoiler>)}</div>;
+    case "images": return <div className="block pics">{x.cells.map((c: Row) => <Spoiler key={c.key} on={!!c.spoiler}>{c.v.map((i: Row) => <a key={imageRef(i)} href={fileUrl(db.id, imageRef(i))} target="_blank" rel="noreferrer"><Img of={imageRef(i)} alt={i.alt || r.title} /></a>)}</Spoiler>)}</div>;
     case "fields": return wrap(x.title, <dl>{x.cells.map((c: Row, i: number) => <div key={i}><dt>{c.label}</dt><dd><Cell c={c} /></dd></div>)}</dl>, "facts");
     case "map": return <div className="block">{x.cells.map((c: Row) => <Spoiler key={c.key} on={!!c.spoiler}><MapView v={c.v} label={c.label} /></Spoiler>)}</div>;
     case "neighbors": return <nav className="block around" aria-label="前後">{x.rows.map((n: Row) => <div key={n.label}><small>{n.label}　{n.no} / {n.total}</small><p>{n.prev ? <A href={href(db.base, n.prev)}>← {n.prev.title}</A> : <span />}{n.next && <A href={href(db.base, n.next)}>{n.next.title} →</A>}</p></div>)}</nav>;
