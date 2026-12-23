@@ -1,0 +1,193 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
+
+export type Row = Record<string, any>;
+export class ApiError extends Error {
+  constructor(public code: string, message: string, public details?: any) {
+    super(message);
+  }
+}
+export async function call(path: string, init: RequestInit = {}): Promise<Row> {
+  const res = await fetch(path, init).catch(() => {
+    throw new ApiError("network", "通信できませんでした。接続を確かめてください");
+  });
+  const body: Row = await res.json<Row>().catch(() => ({}));
+  if (res.status === 401) {
+    location.href = `/auth/login?to=${encodeURIComponent(location.pathname + location.search)}`;
+    return new Promise(() => {});
+  }
+  if (!res.ok) throw new ApiError(body.error?.code ?? "internal", body.error?.message ?? "エラーが起きました", body.error?.details);
+  return body;
+}
+export const op = (name: string, input: Row = {}) => call(`/api/op/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+
+// ---------------------------------------------------------------- 画面の移動
+
+let blocker: (() => boolean) | null = null;
+export function navigate(to: string, replace = false) {
+  if (blocker && !blocker()) return;
+  blocker = null;
+  history[replace ? "replaceState" : "pushState"](null, "", to);
+  dispatchEvent(new Event("nav"));
+  if (!replace) scrollTo(0, 0);
+}
+export function usePath(): URL {
+  const [href, set] = useState(location.href);
+  useEffect(() => {
+    const f = () => set(location.href);
+    addEventListener("popstate", f);
+    addEventListener("nav", f);
+    return () => (removeEventListener("popstate", f), removeEventListener("nav", f));
+  }, []);
+  return new URL(href);
+}
+export function useUnsaved(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    const stop = (e: BeforeUnloadEvent) => e.preventDefault();
+    blocker = () => confirm("保存していない変更があります。移動しますか？");
+    addEventListener("beforeunload", stop);
+    return () => ((blocker = null), removeEventListener("beforeunload", stop));
+  }, [dirty]);
+}
+export const clearUnsaved = () => (blocker = null);
+export function A({ href, ...p }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
+  return (
+    <a
+      href={href}
+      {...p}
+      onClick={(e) => {
+        p.onClick?.(e);
+        if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+        e.preventDefault();
+        navigate(href);
+      }}
+    />
+  );
+}
+
+// ---------------------------------------------------------------- 読み込みと通知
+
+export function useLoad<T = Row>(fn: () => Promise<T>, deps: unknown[]): { data?: T; error?: ApiError; reload: () => Promise<void>; loading: boolean } {
+  const [s, set] = useState<{ data?: T; error?: ApiError; loading: boolean }>({ loading: true });
+  const seq = useRef(0);
+  const run = useCallback(async () => {
+    const n = ++seq.current;
+    set((x) => ({ ...x, loading: true }));
+    try {
+      const data = await fn();
+      if (n === seq.current) set({ data, loading: false });
+    } catch (e) {
+      if (n === seq.current) set({ error: e as ApiError, loading: false });
+    }
+    // eslint-disable-next-line
+  }, deps);
+  useEffect(() => void run(), [run]);
+  return { ...s, reload: run };
+}
+
+interface Toast { id: number; text: string; error?: boolean; undo?: () => Promise<void> }
+const ToastCtx = createContext<(t: Omit<Toast, "id">) => void>(() => {});
+export const useToast = () => useContext(ToastCtx);
+export function Toasts({ children }: { children: ReactNode }) {
+  const [list, set] = useState<Toast[]>([]);
+  const add = useCallback((t: Omit<Toast, "id">) => {
+    const id = Math.random();
+    set((l) => [...l.slice(-2), { ...t, id }]);
+    setTimeout(() => set((l) => l.filter((x) => x.id !== id)), t.error ? 10000 : 7000);
+  }, []);
+  return (
+    <ToastCtx.Provider value={add}>
+      {children}
+      <div className="toasts" role="status">
+        {list.map((t) => (
+          <div key={t.id} className={t.error ? "toast err" : "toast"}>
+            {t.text}
+            {t.undo && <button onClick={() => (set((l) => l.filter((x) => x.id !== t.id)), t.undo!())}>元に戻す</button>}
+          </div>
+        ))}
+      </div>
+    </ToastCtx.Provider>
+  );
+}
+/** 保存系の操作を実行し、結果を知らせる。変更セットがあれば［元に戻す］を付ける。 */
+export function useAct() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const act = async (name: string, input: Row, o: { done?: string; after?: () => unknown } = {}): Promise<Row | undefined> => {
+    setBusy(true);
+    try {
+      const r = await op(name, input);
+      const undo = r.change_set_id
+        ? async () => {
+            try {
+              const u = await op("revert_changes", { database_id: input.database_id, change_set_id: r.change_set_id });
+              toast({ text: u.kept ? `元に戻しました（${u.kept.length}件は後の変更を残しました）` : "元に戻しました" });
+              await o.after?.();
+            } catch (e) {
+              toast({ text: (e as Error).message, error: true });
+            }
+          }
+        : undefined;
+      if (o.done) toast({ text: o.done, undo });
+      for (const w of r.warnings ?? []) toast({ text: w.message });
+      await o.after?.();
+      return r;
+    } catch (e) {
+      const d = (e as ApiError).details;
+      const extra = Array.isArray(d) ? `：${d.slice(0, 3).map((x: Row) => x.message ?? `${x.title ?? ""} ${x.reason ?? ""}`).join(" / ")}` : "";
+      toast({ text: (e as Error).message + extra, error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { act, busy };
+}
+
+export function State({ s, children }: { s: { data?: unknown; error?: ApiError }; children: ReactNode }) {
+  if (s.error) return <p className="empty err">{s.error.message}</p>;
+  if (!s.data) return <p className="empty">読み込み中…</p>;
+  return <>{children}</>;
+}
+
+// ---------------------------------------------------------------- データベースの文脈
+
+export interface Db { id: string; schema: Row; reload: () => Promise<void> }
+export const DbCtx = createContext<Db>(null as unknown as Db);
+export const useDb = () => useContext(DbCtx);
+export const tableOf = (s: Row, k?: string): Row | undefined => s.tables.find((t: Row) => t.key === k || t.id === k);
+/** あるテーブルから見えるリレーション。両端が同じテーブルなら両方の向きを返す */
+export const relationsFor = (s: Row, table: Row): { rel: Row; dir: "out" | "in"; label: string; other: Row }[] =>
+  s.relations.flatMap((r: Row) => [
+    ...(r.from_table_id === table.id ? [{ rel: r, dir: "out" as const, label: r.name, other: tableOf(s, r.to)! }] : []),
+    ...(r.to_table_id === table.id ? [{ rel: r, dir: "in" as const, label: r.inverse_name, other: tableOf(s, r.from)! }] : []),
+  ]);
+export const fileUrl = (db: string, asset: string) => `/files/${db}/${asset}`;
+export const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+export const duration = (v: number) => {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return v >= 3600 ? `${Math.floor(v / 3600)}:${p(Math.floor((v % 3600) / 60))}:${p(v % 60)}` : `${Math.floor(v / 60)}:${p(v % 60)}`;
+};
+export const TYPE_NAMES: Record<string, string> = { text: "短文", markdown: "長文（Markdown）", number: "数値", duration: "長さ（時間）", date: "日付", datetime: "日時", boolean: "はい/いいえ", select: "選択肢", url: "リンク", image: "画像" };
+
+export function Value({ f, v, db }: { f: Row; v: any; db: string }): ReactNode {
+  if (v === undefined) return null;
+  switch (f.type) {
+    case "number": return <>{Number(v).toLocaleString("ja-JP", { useGrouping: !!f.config.unit, maximumFractionDigits: 10 })}{f.config.unit ?? ""}</>;
+    case "duration": return <>{duration(v)}</>;
+    case "date": {
+      const [y, m, d] = String(v).split("-").map(Number);
+      return <>{y}年{m ? `${m}月` : ""}{d ? `${d}日` : ""}</>;
+    }
+    case "datetime": return <>{v.value.replace("T", " ")}{v.tz !== "Asia/Tokyo" ? `（${v.tz}）` : ""}</>;
+    case "boolean": return <>{v ? f.config.true_label || "はい" : f.config.false_label || "いいえ"}</>;
+    case "select": return <>{(Array.isArray(v) ? v : [v]).map((x) => <span key={x} className="chip">{x}</span>)}</>;
+    case "url": return <a href={v} target="_blank" rel="noopener noreferrer">{v.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 50)}</a>;
+    case "image": return <>{v.map((x: Row) => <img key={x.asset} className="thumb" src={fileUrl(db, x.asset)} alt={x.alt} loading="lazy" />)}</>;
+    default: return <>{String(v)}</>;
+  }
+}
+export function Spoiler({ on, children }: { on: boolean; children: ReactNode }) {
+  const [open, set] = useState(false);
+  if (!on || open) return <>{children}</>;
+  return <button type="button" className="spoiler" onClick={(e) => (e.preventDefault(), e.stopPropagation(), set(true))}>ネタバレを表示</button>;
+}

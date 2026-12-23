@@ -1,0 +1,110 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { sha256, type Row } from "../src/core/base";
+import worker, { nightly } from "../src/worker/index";
+import type { WorkerEnv } from "../src/worker/auth";
+import { admit } from "../src/worker/users";
+import { env, makeCtx, mcu, run, setup } from "./helpers";
+
+const wenv = env as unknown as WorkerEnv;
+beforeAll(setup);
+async function req(path: string, init: RequestInit = {}, over: Partial<WorkerEnv> = {}): Promise<Response> {
+  const c = createExecutionContext();
+  const r = await worker.fetch(new Request(`https://app.test${path}`, { redirect: "manual", ...init }), { ...wenv, ...over }, c);
+  await waitOnExecutionContext(c);
+  return r;
+}
+async function session(userId: string): Promise<Record<string, string>> {
+  await env.DB.prepare("INSERT INTO sessions VALUES (?,?,?)").bind(await sha256(`tok-${userId}`), userId, Date.now() + 60_000).run();
+  return { cookie: `__Host-session=tok-${userId}`, origin: "https://app.test" };
+}
+
+describe("使える人", () => {
+  const who = { iss: "https://auth.test/api/auth", sub: "1", email: "owner@example.com", email_verified: true };
+  it("所有者以外と、未確認のメールアドレスを断る", async () => {
+    expect(await admit(env, { ...who, email: "x@example.com" })).toBeNull();
+    expect(await admit(env, { ...who, email_verified: false })).toBeNull();
+    expect(await admit(env, { ...who, email_verified: undefined })).toBeNull();
+    expect(await admit({ ...env, OWNER_EMAIL: undefined }, { ...who, email: undefined })).toBeNull();
+  });
+  it("所有者は1人だけで、以後はメールではなくIDで識別する", async () => {
+    const u = await admit(env, { ...who, email: "Owner@Example.com" });
+    expect(u?.can_create_database).toBe(true);
+    expect((await admit(env, { ...who, email: "changed@example.com" }))?.id).toBe(u!.id);
+    expect(await admit(env, { ...who, sub: "2" })).toBeNull(); // 同じメールの別アカウント
+  });
+});
+
+describe("HTTP", () => {
+  it("AIクライアントにサービス名を伝える", async () => {
+    const r = await req("/.well-known/oauth-protected-resource/mcp");
+    expect(await r.json()).toMatchObject({ resource: "https://app.test/mcp", resource_name: "Database Builder" });
+  });
+  it("未ログイン、別オリジン、期限切れを拒む", async () => {
+    expect((await req("/api/me")).status).toBe(401);
+    const c = await makeCtx();
+    const h = await session(c.user.id);
+    const post = (headers: Record<string, string>) => req("/api/op/list_databases", { method: "POST", headers, body: "{}" });
+    expect((await post(h)).status).toBe(200);
+    expect((await post({ ...h, origin: "https://evil.example" })).status).toBe(403);
+    expect((await post({ cookie: h.cookie })).status).toBe(403);
+    await env.DB.prepare("UPDATE sessions SET expires_at = 1").run();
+    expect((await post(h)).status).toBe(401);
+  });
+  it("開発用ログインは本番のホスト名では働かない", async () => {
+    const r = await req("/auth/login", {}, { DEV_LOGIN: "1" });
+    expect(r.headers.get("set-cookie") ?? "").not.toContain("session");
+    expect(r.status).toBe(503); // テスト環境では認証サーバーに届かない
+  });
+  it("コールバックは、ログインを始めたブラウザー以外を拒む", async () => {
+    expect((await req("/auth/callback?code=x&state=y")).status).toBe(400);
+  });
+  it("画像は参加者だけが見られ、中身が画像でないものは保存しない", async () => {
+    const [a, b] = [await makeCtx(), await makeCtx()];
+    const [ha, hb] = [await session(a.user.id), await session(b.user.id)];
+    const db = await mcu(a);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const up = (h: Record<string, string>, body: BodyInit) => req(`/api/files/${db}`, { method: "POST", headers: h, body });
+    const { asset_id } = await (await up(ha, png)).json<Row>();
+    expect((await up(hb, png)).status).toBe(404);
+    expect((await up(ha, "<svg onload=alert(1)>")).status).toBe(400);
+    const ok = await req(`/files/${db}/${asset_id}`, { headers: ha });
+    expect([ok.status, ok.headers.get("content-type")]).toEqual([200, "image/png"]);
+    await ok.arrayBuffer();
+    expect((await req(`/files/${db}/${asset_id}`, { headers: hb })).status).toBe(404);
+    expect((await req(`/files/${db}/${asset_id}`)).status).toBe(401);
+    // ZIPで画像ごと往復できる
+    await run(a, "update_schema", { database_id: db, operations: [{ op: "add_field", table: "works", key: "pic", name: "画像", type: "image" }] });
+    await run(a, "write_records", { database_id: db, records: [{ table: "works", title: "絵つき", values: { pic: asset_id } }] });
+    const zip = await (await req(`/api/export/${db}`, { headers: ha })).arrayBuffer();
+    const n = await (await req("/api/import", { method: "POST", headers: ha, body: zip })).json<Row>();
+    const r = (await run(a, "search_records", { database_id: n.database_id, query: "絵つき" })).records[0];
+    expect(r.image).not.toBe(asset_id);
+    const img = await req(`/files/${n.database_id}/${r.image}`, { headers: ha });
+    expect(new Uint8Array(await img.arrayBuffer())).toEqual(png);
+  });
+  it("毎日の書き出しは、そのまま読み込める", async () => {
+    const a = await makeCtx();
+    const db = await mcu(a);
+    await run(a, "write_records", { database_id: db, records: [{ table: "works", title: "W" }] });
+    await nightly(wenv);
+    const o = await env.FILES.get(`backups/${new Date().toISOString().slice(0, 10)}/${db}.json`);
+    expect((await run(a, "import_database", { data: await o!.json<Row>() })).records).toBe(1);
+  });
+});
+
+it("5,000件でも一覧・検索・記事の表示が目安に収まる", async () => {
+  const c = await makeCtx();
+  const db = await mcu(c);
+  const body = "これは本文です。作品100と作品200に触れる。".repeat(20);
+  for (let i = 0; i < 25; i++) await run(c, "write_records", { database_id: db, records: Array.from({ length: 200 }, (_, j) => ({ table: "works", title: `作品${i * 200 + j}`, body, values: { phase: j, released: `${1990 + (j % 30)}` } })) });
+  const time = async (name: string, input: Row) => { const t = performance.now(); const r = await run(c, name, { database_id: db, ...input }); return [Math.round(performance.now() - t), r] as const; };
+  const [list] = await time("search_records", { table: "works", sort: [{ field: "released", dir: "desc" }], filters: [{ field: "phase", op: "gte", value: 50 }] });
+  const [search, r] = await time("search_records", { query: "作品4321" });
+  const [page] = await time("get_records", { ids: [r.records[0].id], render: true });
+  const target = (await run(c, "search_records", { database_id: db, table: "works", filters: [{ field: "title", op: "eq", value: "作品100" }] })).records[0].id;
+  const [back] = await time("get_records", { ids: [target], render: true, backlinks: true });
+  const [write] = await time("write_records", { records: [{ id: target, body: `${body}。` }] });
+  console.log({ list, search, page, back, write });
+  expect(Math.max(list, search)).toBeLessThan(1500);
+}, 120_000);

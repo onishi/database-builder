@@ -1,0 +1,35 @@
+import { newId, now, type Env, type Row } from "../core/base";
+
+export interface Identity {
+  iss: string;
+  sub: string;
+  name?: string;
+  email?: string;
+  email_verified?: boolean;
+}
+export interface User {
+  id: string;
+  name: string;
+  can_create_database: boolean;
+}
+export const toUser = (r: Row): User => ({ id: r.id, name: r.name, can_create_database: !!r.can_create_database });
+
+/**
+ * 使ってよい人だけを利用者として返す。画面とMCPで同じ判定を使う。
+ * 最初の所有者だけは確認済みメールアドレスで照合し、以後は (iss, sub) で識別する。
+ */
+export async function admit(env: Env, who: Identity): Promise<User | null> {
+  const known = await env.DB.prepare("SELECT * FROM users WHERE iss = ? AND sub = ?").bind(who.iss, who.sub).first<Row>();
+  if (known) return toUser(known);
+  const owner = env.OWNER_EMAIL?.trim().toLowerCase();
+  if (!owner || who.email_verified !== true || who.email?.trim().toLowerCase() !== owner) return null;
+  // is_owner の一意索引により、所有者が既にいれば何も起きない
+  await env.DB.prepare("INSERT OR IGNORE INTO users (id, iss, sub, name, can_create_database, is_owner, created_at) VALUES (?,?,?,?,1,1,?)").bind(newId("usr"), who.iss, who.sub, who.name ?? "所有者", now()).run();
+  const row = await env.DB.prepare("SELECT * FROM users WHERE iss = ? AND sub = ?").bind(who.iss, who.sub).first<Row>();
+  return row ? toUser(row) : null;
+}
+
+export async function userById(env: Env, id: string): Promise<User | null> {
+  const r = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<Row>();
+  return r ? toUser(r) : null;
+}

@@ -1,0 +1,65 @@
+export type Scope = "read" | "write" | "schema" | "destructive";
+export type Role = "owner" | "editor" | "viewer";
+export type Row = Record<string, any>;
+
+export interface Env {
+  DB: D1Database;
+  FILES: R2Bucket;
+  ASSETS: Fetcher;
+  OAUTH_KV: KVNamespace;
+  APP_ORIGIN: string;
+  WAGAYA_ISSUER: string;
+  WAGAYA_CLIENT_ID: string;
+  WAGAYA_CLIENT_SECRET?: string;
+  OWNER_EMAIL?: string;
+  DEV_LOGIN?: string;
+}
+
+export interface Ctx {
+  env: Env;
+  user: { id: string; name: string; can_create_database: boolean };
+  actor: "human" | "ai";
+  via: "web" | "mcp";
+  connectionId?: string;
+  scopes: ReadonlySet<Scope>;
+  /** テストで差し替える */
+  fetch?: typeof fetch;
+}
+
+/** 利用者やAIが直せるエラー。対象と直し方を必ず伝える。 */
+export class AppError extends Error {
+  constructor(
+    public code: "not_found" | "forbidden" | "invalid" | "conflict" | "too_large" | "busy",
+    message: string,
+    public details?: unknown,
+  ) {
+    super(message);
+  }
+}
+export const invalid = (m: string, d?: unknown) => new AppError("invalid", m, d);
+export const notFound = (what: string) => new AppError("not_found", `${what}が見つかりません`);
+
+const ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
+export function newId(prefix: string): string {
+  return `${prefix}_${[...crypto.getRandomValues(new Uint8Array(16))].map((b) => ALPHABET[b % 32]).join("")}`;
+}
+export const now = () => new Date().toISOString();
+
+export async function sha256(s: string | ArrayBuffer): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", typeof s === "string" ? new TextEncoder().encode(s) : s);
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const RANK: Record<Role, number> = { viewer: 0, editor: 1, owner: 2 };
+
+/** 全操作の入口で必ず呼ぶ。参加していないデータベースは存在も明かさない。 */
+export async function requireRole(ctx: Ctx, databaseId: string, need: Role, opts: { allowDeleted?: boolean } = {}): Promise<Role> {
+  const row = await ctx.env.DB.prepare(
+    "SELECT m.role, d.deleted_at FROM members m JOIN databases d ON d.id = m.database_id WHERE m.database_id = ? AND m.user_id = ?",
+  )
+    .bind(databaseId, ctx.user.id)
+    .first<{ role: Role; deleted_at: string | null }>();
+  if (!row || (row.deleted_at && !opts.allowDeleted)) throw notFound("データベース");
+  if (RANK[row.role] < RANK[need]) throw new AppError("forbidden", `この操作には${need}の役割が必要です`);
+  return row.role;
+}
