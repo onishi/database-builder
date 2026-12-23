@@ -37,7 +37,8 @@ export function Tile({ x }: { x: Row }) {
 }
 export function ItemCard({ x, sub }: { x: Row; sub?: ReactNode }) {
   const db = useDb();
-  const cells = (x.cells ?? []).filter(Boolean);
+  // 上に大きく出す画像は、項目に選ばれていても繰り返さない
+  const cells = (x.cells ?? []).filter((c: Row | null) => c && !(x.image && c.field?.type === "image" && c.v.some((i: Row) => imageRef(i) === x.image)));
   return (
     <A className="card" style={paint(x.color)} href={href(db.base, x)}>
       {x.image ? <Img of={x.image} lazy /> : <span className={x.color ? "noimg painted" : "noimg"} aria-hidden>{[...x.title][0]}</span>}
