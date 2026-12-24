@@ -48,6 +48,8 @@ export const topBlock = z.discriminatedUnion("type", [
   z.object({ type: z.literal("recent"), title, view: ref, date: ref.describe("日付のフィールド"), when: z.enum(["past", "future"]).default("past"), limit: z.number().int().min(1).max(50).optional() }),
   z.object({ type: z.literal("ranking"), title, view: ref, by: ref.describe("件数を数えるリレーション"), limit: z.number().int().min(1).max(50).optional(), strip_view: ref.optional().describe("相手の側のビュー。並びの中のどこにつながりがあるかを帯で見せる") }),
   z.object({ type: z.literal("choices"), title, table: ref, field: ref.describe("select のフィールド。選択肢ごとの入口を並べる"), view: ref.optional().describe("開く先のビュー") }),
+  z.object({ type: z.literal("search"), title, targets: z.array(z.object({ table: ref, view: ref.optional().describe("結果を開くビュー"), field: ref.optional().describe("date なら年、select なら選択肢、boolean ならどちらかを選んで探す。省略すると言葉で探す"), label: z.string().max(30).optional() })).min(1).max(8) }).describe("探す対象を選べる検索の入口"),
+  z.object({ type: z.literal("feature"), title, text: z.string().max(1000).optional().describe("紹介文"), items: z.array(z.object({ record: ref.describe("レコードID"), note: z.string().max(200).optional().describe("ひとこと") })).min(1).max(24) }).describe("レコードを選んで並べる特集の棚"),
   z.object({ type: z.literal("updated"), title, limit: z.number().int().min(1).max(50).optional() }),
 ]);
 const area = z.array(pageBlock).max(20).optional();
@@ -55,6 +57,7 @@ const pageDesign = z.object({
   color: ref.nullish().describe("このテーブルのレコードを色分けする select フィールド"),
   header: z.array(ref).max(8).optional().describe("見出しの帯に出すフィールド"),
   main: area.describe("本文の列"), side: area.describe("脇の列"), bottom: area.describe("下の段"),
+  tabs: z.array(z.object({ title: z.string().trim().min(1).max(30), blocks: z.array(pageBlock).max(20) })).max(8).optional().describe("本文の列の下に置くタブ。作品、公演などを切り替えて見せる。名前は重ねない。中身が空のタブは出ない"),
   hidden: z.array(ref).max(60).optional().describe("表示しないフィールドやリレーション。body、backlinks、sources、note、map も指定できる"),
   rest: z.boolean().optional().describe("配置していない項目を自動で足すか。既定は true"),
 });
@@ -73,17 +76,21 @@ export const designInput = {
 };
 export type DesignInput = z.infer<z.ZodObject<typeof designInput>>;
 
-export const VIEW_KINDS = ["table", "card", "shelf", "rows", "tiles", "timeline"] as const;
+export const VIEW_KINDS = ["table", "card", "list", "shelf", "rows", "tiles", "timeline"] as const;
+/** 同じ設定のまま、読者が切り替えられる形 */
+export const SWITCH_KINDS = ["table", "card", "list"] as const;
 export const viewConfig = z.object({
   fields: z.array(ref).max(30).optional().describe("表示するフィールドやリレーション"), filters: z.array(filterInput).max(20).optional(), sort: z.array(sortInput).max(5).optional(),
-  image: ref.optional().describe("カードに使う image 型フィールド"),
+  image: ref.optional().describe("card と list に使う image 型フィールド。省略すると最初の画像"),
+  ratio: z.enum(["square", "portrait", "landscape"]).optional().describe("card の画像の縦横比。square 正方形（ジャケット。既定）、portrait 縦長（ポスター、書影）、landscape 横長（場面写真）"),
+  density: z.enum(["compact", "normal", "relaxed"]).optional().describe("table の行の密度。compact は多くの行を一度に見せる"),
   group_by: ref.optional().describe("見出しで分けるフィールド。日付は年ごと。rows では1つの見出しが1行になる"),
   counts: z.array(ref).max(3).optional().describe("件数を棒で見せるリレーション"),
   size: ref.optional().describe("shelf の背の高さに使う、数値のフィールドかリレーション（件数）"),
   time: ref.optional().describe("timeline の左に出すフィールド"),
   items: z.object({ path: ref.describe("リレーション"), number: z.object({ by: ref.optional(), in: z.array(z.string()).max(30).optional() }).optional() }).optional().describe("rows で、1レコードを1行にして、つながる相手を札で並べる（シリーズと作品など）"),
   numbered: z.boolean().optional().describe("tiles と rows の札に通し番号を付ける"),
-  controls: z.object({ filters: z.array(ref).max(6).optional().describe("読者が押せる絞り込み。select か boolean のフィールド"), sorts: z.array(z.object({ label: z.string().min(1).max(30), sort: z.array(sortInput).min(1).max(3) })).max(8).optional() }).optional().describe("読む人がその場で切り替えられるもの"),
+  controls: z.object({ counts: z.boolean().optional().describe("絞り込みの選択肢に、今の検索と絞り込みに合う件数を添える"), filters: z.array(ref).max(6).optional().describe("読者が押せる絞り込み。select、boolean、date（年ごと）のフィールド"), sorts: z.array(z.object({ label: z.string().min(1).max(30), sort: z.array(sortInput).min(1).max(3) })).max(8).optional(), kinds: z.array(z.enum(SWITCH_KINDS)).max(3).optional().describe("読者が切り替えられる形。検索、絞り込み、並び順はそのまま残る") }).optional().describe("読む人がその場で切り替えられるもの"),
 });
 
 // ---------------------------------------------------------------- 名前とIDの対応
@@ -278,11 +285,30 @@ export class Converter {
       o[a] = [];
       for (const b of p[a]) { const x = await this.block(tableId, b); if (x) o[a].push(x); }
     }
+    if (p.tabs) {
+      if (this.strict && new Set(p.tabs.map((x: Row) => x.title)).size < p.tabs.length) throw invalid("タブの名前が重なっています");
+      o.tabs = [];
+      for (const t of p.tabs) { const blocks = []; for (const b of t.blocks) { const x = await this.block(tableId, b); if (x) blocks.push(x); } o.tabs.push({ ...t, blocks }); }
+    }
     return JSON.parse(JSON.stringify(o));
   }
   top(b: Row): Row | undefined {
     const o: Row = { ...b };
     let t: string | undefined;
+    if (b.type === "search") {
+      o.targets = b.targets.map((x: Row) => {
+        const table = this.table(x.table);
+        if (!table) return;
+        const field = x.field && this.field(table.id, x.field, "検索の入口", ["date", "select", "boolean"]);
+        if (x.field && !field) return;
+        return { ...x, table: this.out === "id" ? table.id : table.key, field, view: x.view && this.view(x.view, table.id) };
+      }).filter(Boolean);
+      return o.targets.length ? JSON.parse(JSON.stringify(o)) : undefined;
+    }
+    if (b.type === "feature") {
+      o.items = b.items.filter((x: Row) => this.records.titles.has(x.record) || this.miss(`レコード ${x.record}`, []));
+      return o.items.length ? o : undefined;
+    }
     if (b.type === "choices") {
       const table = this.table(b.table);
       if (!table) return;
@@ -339,14 +365,16 @@ export class Converter {
       }).filter(Boolean);
       return xs.length ? { ...f, field, value: Array.isArray(f.value) ? xs : xs[0] } : undefined;
     }).filter(Boolean);
-    if (c.image) o.image = this.field(tableId, c.image, "カードの画像", ["image"]);
+    if (c.image) o.image = this.field(tableId, c.image, "画像", ["image"]);
     if (c.group_by) o.group_by = this.field(tableId, c.group_by, "見出し", ["select", "date", "text", "number", "boolean"]);
     if (c.counts) o.counts = this.list(c.counts, (k) => this.step(tableId, k));
     if (c.size) o.size = findField(this.s, tableId, c.size) ? this.field(tableId, c.size, "高さ", ["number", "duration"]) : this.step(tableId, c.size);
     if (c.time) o.time = this.field(tableId, c.time, "時期");
     if (c.controls) o.controls = {
-      ...(c.controls.filters ? { filters: this.list(c.controls.filters, (k) => this.field(tableId, k, "絞り込み", ["select", "boolean"])) } : {}),
+      ...(c.controls.filters ? { filters: this.list(c.controls.filters, (k) => this.field(tableId, k, "絞り込み", ["select", "boolean", "date"])) } : {}),
       ...(c.controls.sorts ? { sorts: c.controls.sorts.map((x: Row) => ({ ...x, sort: sorts(x.sort) })).filter((x: Row) => x.sort.length) } : {}),
+      ...(c.controls.kinds?.length ? { kinds: [...new Set(c.controls.kinds)] } : {}),
+      ...(c.controls.counts ? { counts: true } : {}),
     };
     return JSON.parse(JSON.stringify(o));
   }
@@ -459,7 +487,7 @@ export const safeTheme = (t: unknown): Row => {
 
 // ---------------------------------------------------------------- 使うとき
 
-export interface Page { color?: FieldDef; colors: Row; header: FieldDef[]; main: Row[]; side: Row[]; bottom: Row[]; hidden: Set<string> }
+export interface Page { color?: FieldDef; colors: Row; header: FieldDef[]; main: Row[]; side: Row[]; bottom: Row[]; tabs: { title: string; blocks: Row[] }[]; hidden: Set<string> }
 export const colorField = (s: Schema, tableId: string): { field: FieldDef; colors: Row } | undefined => {
   const id = s.database.design[`page.${tableId}`]?.color;
   const field = id && active(s.fields).find((f) => f.id === id && f.type === "select" && !f.config.spoiler);
@@ -473,8 +501,8 @@ export async function pageOf(db: D1Database, s: Schema, tableId: string): Promis
   const c = new Converter(s, "id", false, { titles: await titlesOf(db, s.database.id, raw) });
   const p = await c.page(tableId, raw);
   const hidden = new Set<string>(p.hidden ?? []);
-  const page: Page = { header: (p.header ?? []).map((id: string) => findField(s, tableId, id)!), main: p.main ?? [], side: p.side ?? [], bottom: p.bottom ?? [], hidden, colors: {} };
-  const all = [...page.main, ...page.side, ...page.bottom];
+  const page: Page = { header: (p.header ?? []).map((id: string) => findField(s, tableId, id)!), main: p.main ?? [], side: p.side ?? [], bottom: p.bottom ?? [], tabs: p.tabs ?? [], hidden, colors: {} };
+  const all = [...page.main, ...page.side, ...page.bottom, ...page.tabs.flatMap((x) => x.blocks)];
   const has = (t: string) => hidden.has(t) || all.some((b) => b.type === t);
   const used = new Set<string>([...(p.header ?? []), ...all.flatMap((b) => [b.field, ...(b.fields ?? []), b.path?.[0]])]);
   if (!has("body")) page.main = [{ type: "body" }, ...page.main];

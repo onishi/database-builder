@@ -1,6 +1,6 @@
 /** サーバーが組み立てたページ（src/core/page.ts）を描く */
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { A, fileUrl, imageRef, Img, LoadMore, navigate, op, Slide, Spoiler, State, tableOf, useDb, useOp, useTyped, Value, when, type Row } from "./lib";
+import { A, fileUrl, imageRef, Img, LoadMore, navigate, op, Slide, Spoiler, State, tableOf, useDb, useOp, usePath, useTyped, Value, when, type Row } from "./lib";
 import { pageInput } from "../shared/route";
 import { countText } from "../shared/text";
 import { MapView } from "./map";
@@ -114,7 +114,19 @@ function Block({ x, m, side, reload }: { x: Row; m: Row; side?: boolean; reload:
   }
 }
 
-export function RecordPage({ m, reload }: { m: Row; reload: () => void }) {
+/** 選んだタブはURLに残し、そのまま人に渡せるようにする。プレビューでは画面の中だけで切り替える */
+function Tabs({ tabs, preview, area }: { tabs: Row[]; preview?: boolean; area: (xs: Row[]) => ReactNode }) {
+  const url = usePath();
+  const [local, setLocal] = useState<string | null>(null);
+  const want = preview ? local : url.searchParams.get("tab");
+  const now = tabs.find((x) => x.title === want) ?? tabs[0];
+  const to = (x: Row) => { const q = new URLSearchParams(url.search); if (x === tabs[0]) q.delete("tab"); else q.set("tab", x.title); return `${url.pathname}${q.size ? `?${q}` : ""}`; };
+  return <section className="pagetabs">
+    <Slide as="nav" className="tabs" aria-label="このページの内容">{tabs.map((x) => <a key={x.title} href={to(x)} aria-current={x === now ? "page" : undefined} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); if (preview) setLocal(x.title); else navigate(to(x), true); }}>{x.title}</a>)}</Slide>
+    <div key={now.title}>{area(now.blocks)}</div></section>;
+}
+
+export function RecordPage({ m, reload, preview }: { m: Row; reload: () => void; preview?: boolean }) {
   const db = useDb();
   const r = m.record;
   const area = (xs: Row[], side = false) => xs.map((x, i) => <Block key={i} x={x} m={m} side={side} reload={reload} />);
@@ -125,7 +137,7 @@ export function RecordPage({ m, reload }: { m: Row; reload: () => void }) {
         {(r.reading || r.aliases.length > 0) && <p className="alias">{[r.reading, ...r.aliases.map((a: Row) => a.name)].filter(Boolean).join(" ／ ")}</p>}
         {r.summary && <p className="lead">{r.summary}</p>}
         {m.header.length > 0 && <p className="heads">{m.header.map((c: Row) => <span key={c.key} title={c.label}><Cell c={{ ...c, colors: undefined }} /></span>)}</p>}</header>
-      <div className={m.side.length ? "cols2" : ""}><div className="maincol">{area(m.main)}</div>{m.side.length > 0 && <aside className="sidecol">{area(m.side, true)}</aside>}</div>
+      <div className={m.side.length ? "cols2" : ""}><div className="maincol">{area(m.main)}{m.tabs?.length > 0 && <Tabs tabs={m.tabs} preview={preview} area={(xs) => area(xs)} />}</div>{m.side.length > 0 && <aside className="sidecol">{area(m.side, true)}</aside>}</div>
       <div className="below">{area(m.bottom)}</div>
       <footer><small>更新：{when(r.updated_at)}</small>{db.schema.role !== "viewer" && <> <A className="btn" href={`${db.base}/edit/r/${r.id}`}>編集</A></>}</footer>
     </main>
@@ -139,6 +151,14 @@ const groupsOf = (items: Row[]) => {
   for (const x of items) { const g = out.find((y) => y.label === (x.group ?? "")); if (g) g.items.push(x); else out.push({ label: x.group ?? "", items: [x] }); }
   return out;
 };
+export const KIND_NAMES: Record<string, string> = { table: "表", card: "カード", list: "画像つきの行", shelf: "背表紙の棚", rows: "行ごとの札", tiles: "札", timeline: "年表" };
+function ThumbRow({ x, images }: { x: Row; images: boolean }) {
+  const db = useDb();
+  // 左に出す画像は、項目に選ばれていても繰り返さない
+  const cells = (x.cells ?? []).filter((c: Row | null) => c && c.field?.type !== "image");
+  return <li className={x.color ? "has" : undefined} style={paint(x.color)}>{images && <A href={href(db.base, x)} tabIndex={-1} aria-hidden>{x.image ? <Img of={x.image} lazy /> : <span className={x.color ? "noimg painted" : "noimg"}>{[...x.title][0]}</span>}</A>}
+    <div><A href={href(db.base, x)}>{x.title}</A>{cells.length ? <p>{cells.map((c: Row, i: number) => <span key={i}><Cell c={c.field?.type === "markdown" ? { ...c, v: String(c.v).slice(0, 80) } : c} /></span>)}</p> : x.summary && <p>{x.summary}</p>}</div></li>;
+}
 /** 一覧の中身。m.view.kind の形で描く */
 export function ViewBody({ m, items, sort, onSort }: { m: Row; items: Row[]; sort?: Row | null; onSort?: (k: string) => void }) {
   const db = useDb();
@@ -146,7 +166,8 @@ export function ViewBody({ m, items, sort, onSort }: { m: Row; items: Row[]; sor
   const max = (i: number) => Math.max(1, ...items.map((x) => x.counts?.[i] ?? 0));
   const grouped = (render: (xs: Row[]) => ReactNode) => m.grouped ? groupsOf(items).map((g) => <section key={g.label} className="grp"><h2>{g.label}<small>{g.items.length}</small></h2>{render(g.items)}</section>) : render(items);
   switch (kind) {
-    case "card": return <>{grouped((xs) => <div className="cards">{xs.map((x) => <ItemCard key={x.id} x={x} />)}</div>)}</>;
+    case "list": return <>{grouped((xs) => <ul className="thumbs">{xs.map((x) => <ThumbRow key={x.id} x={x} images={!!m.view.images} />)}</ul>)}</>;
+    case "card": return <>{grouped((xs) => <div className="cards" data-ratio={m.view.images ? m.view.ratio : undefined}>{xs.map((x) => <ItemCard key={x.id} x={x} />)}</div>)}</>;
     case "tiles": return <>{grouped((xs) => <div className="tiles">{xs.map((x) => <Tile key={x.id} x={x} />)}</div>)}</>;
     case "shelf": {
       const top = Math.max(1, ...items.map((x) => x.size ?? 0));
@@ -158,8 +179,8 @@ export function ViewBody({ m, items, sort, onSort }: { m: Row; items: Row[]; sor
       <ol className="time">{g.items.map((x) => <li key={x.id} style={paint(x.color)}><span className="t">{x.time && <Cell c={x.time} />}</span><div><A href={href(db.base, x)}>{x.title}</A>{x.summary && <p>{x.summary}</p>}{x.cells.filter(Boolean).map((c: Row, j: number) => <span key={j} className="lv"><Cell c={c} label={!c.items} /></span>)}</div></li>)}</ol></section>)}</>;
     default: {
       const head = (c: Row) => !c.sortable || !onSort ? c.label : <button className="sort" onClick={() => onSort(c.key)}>{c.label}{sort?.field === c.key ? (sort!.dir === "asc" ? " ▲" : " ▼") : ""}</button>;
-      return <div className="scroll"><table className={m.controls?.sorts?.length ? "fold sorts" : "fold"}><thead><tr><th>{head({ key: "title", label: "名前", sortable: true })}</th>{m.counts.map((c: string) => <th key={c}>{c}</th>)}{m.columns.map((c: Row) => <th key={c.key}>{head(c)}</th>)}</tr></thead>
-        <tbody>{groupsOf(items).flatMap((g) => [m.grouped && <tr key={`g${g.label}`} className="gr"><th colSpan={1 + m.counts.length + m.columns.length}>{g.label}</th></tr>, ...g.items.map((x) => <tr key={x.id}><th scope="row" className={x.color ? "has" : undefined} style={paint(x.color)}><A href={href(db.base, x)}>{x.title}</A></th>{(x.counts ?? []).map((n: number, i: number) => <td key={`n${i}`} className="bar-cell" data-label={m.counts[i]}><span style={{ width: `${(n / max(i)) * 6}rem` }} />{n}</td>)}{x.cells.map((c: Row | null, i: number) => <td key={i} data-label={m.columns[i].label}>{c && <Cell c={c.field?.type === "markdown" ? { ...c, v: String(c.v).slice(0, 80) } : c} />}</td>)}</tr>)])}</tbody></table></div>;
+      return <div className="scroll"><table className={m.controls?.sorts?.length ? "fold sorts" : "fold"} data-density={m.view.density}><thead><tr><th>{head({ key: "title", label: "名前", sortable: true })}</th>{m.counts.map((c: string) => <th key={c}>{c}</th>)}{m.columns.map((c: Row) => <th key={c.key}>{head(c)}</th>)}</tr></thead>
+        <tbody>{groupsOf(items).flatMap((g) => [m.grouped && <tr key={`g${g.label}`} className="gr"><th colSpan={1 + m.counts.length + m.columns.length}>{g.label}</th></tr>, ...g.items.map((x) => <tr key={x.id}><th scope="row" className={x.color ? "has" : undefined} style={paint(x.color)}><A href={href(db.base, x)}>{x.title}</A></th>{(x.counts ?? []).map((n: number, i: number) => <td key={`n${i}`} className="bar-cell" data-label={m.counts[i]}><span style={{ width: `${(n / max(i)) * 6}rem` }} />{n}</td>)}{x.cells.map((c: Row | null, i: number) => <td key={i} data-type={c?.field?.type} data-label={m.columns[i].label}>{c && <Cell c={c.field?.type === "markdown" ? { ...c, v: String(c.v).slice(0, 80) } : c} />}</td>)}</tr>)])}</tbody></table></div>;
     }
   }
 }
@@ -187,28 +208,30 @@ export function TableView({ tableKey, url }: { tableKey: string; url: URL }) {
       <div className="bar">
         <Slide className="tabs">
           {m?.views?.map((x: Row) => <A key={x.id} href={`${base}?v=${x.id}`} aria-current={x.id === m.view.id ? "page" : undefined}>{x.name}</A>)}
-          <A href={`${base}?v=table`} aria-current={m?.view?.id === "table" ? "page" : undefined}>表</A>
-          <A href={`${base}?v=card`} aria-current={m?.view?.id === "card" ? "page" : undefined}>カード</A>
+          {!m?.controls?.kinds?.length && <><A href={`${base}?v=table`} aria-current={m?.view?.id === "table" ? "page" : undefined}>表</A>
+          <A href={`${base}?v=card`} aria-current={m?.view?.id === "card" ? "page" : undefined}>カード</A></>}
         </Slide>
         <input {...typed.input} placeholder={`${t.name}から探す`} aria-label={`${t.name}から探す`} />
       </div>
       <State s={s}>{m?.view && <>
-        <Controls m={m} set={set} order={order} setOrder={(i) => go((n) => { n.delete("s"); if (i === null) n.delete("o"); else n.set("o", i); })} />
+        <Controls m={m} set={set} order={order} setKind={(k) => go((n) => (k ? n.set("k", k) : n.delete("k")))} setOrder={(i) => go((n) => { n.delete("s"); if (i === null) n.delete("o"); else n.set("o", i); })} />
         <p className="count">{m.total}件</p>
         {!m.total ? <p className="empty">該当するものがありません。</p> : <ViewBody m={m} items={items} sort={sort} onSort={(k) => go((n) => (sort?.field !== k ? n.set("s", `${k}:asc`) : sort.dir === "asc" ? n.set("s", `${k}:desc`) : n.delete("s")))} />}
         {next && <LoadMore next={next} load={async (cursor) => s.addMore(await op("load_page", { ...query, cursor }))} />}</>}</State>
     </main>
   );
 }
-function Controls({ m, set, order, setOrder }: { m: Row; set: (k: string, v: string | null) => void; order: string | null; setOrder: (i: string | null) => void }) {
+function Controls({ m, set, order, setOrder, setKind }: { setKind: (k: string | null) => void; m: Row; set: (k: string, v: string | null) => void; order: string | null; setOrder: (i: string | null) => void }) {
   const on = (k: string) => m.controls.active.find((a: Row) => a.key === k)?.value;
   const extra = m.controls.active.filter((a: Row) => !m.controls.filters.some((f: Row) => f.key === a.key));
-  if (!m.controls.filters.length && !m.controls.sorts.length && !extra.length) return null;
+  if (!m.controls.filters.length && !m.controls.sorts.length && !m.controls.kinds.length && !extra.length) return null;
+  const num = (o: Row) => o.n !== undefined && <em>{o.n}</em>;
   return (
     <div className="controls">
-      {m.controls.filters.map((f: Row) => <Slide key={f.key} role="group" aria-label={f.label}><small>{f.label}</small><button aria-pressed={!on(f.key)} onClick={() => set(f.key, null)}>すべて</button>{f.options.map((o: Row) => <button key={o.value} aria-pressed={on(f.key) === o.value} onClick={() => set(f.key, on(f.key) === o.value ? null : o.value)}>{o.color && <i className="dot" style={paint(o.color)} />}{o.name}</button>)}</Slide>)}
+      {m.controls.filters.map((f: Row) => f.options.length > 12 ? <div key={f.key}><small>{f.label}</small><select aria-label={f.label} value={on(f.key) ?? ""} onChange={(e) => set(f.key, e.target.value || null)}><option value="">すべて</option>{f.options.map((o: Row) => <option key={o.value} value={o.value} disabled={o.n === 0 && on(f.key) !== o.value}>{o.name}{o.n !== undefined && `（${o.n}）`}</option>)}</select></div> : <Slide key={f.key} role="group" aria-label={f.label}><small>{f.label}</small><button aria-pressed={!on(f.key)} onClick={() => set(f.key, null)}>すべて</button>{f.options.map((o: Row) => <button key={o.value} aria-pressed={on(f.key) === o.value} disabled={o.n === 0 && on(f.key) !== o.value} onClick={() => set(f.key, on(f.key) === o.value ? null : o.value)}>{o.color && <i className="dot" style={paint(o.color)} />}{o.name}{num(o)}</button>)}</Slide>)}
       {extra.map((a: Row) => <div key={a.key}><small>{a.label}</small><button aria-pressed onClick={() => set(a.key, null)}>{a.name}　×</button></div>)}
       {m.controls.sorts.length > 0 && <Slide role="group" aria-label="並び順"><small>並び順</small>{m.controls.sorts.map((l: string, i: number) => <button key={l} aria-pressed={order === String(i) || (order === null && i === 0)} onClick={() => setOrder(i ? String(i) : null)}>{l}</button>)}</Slide>}
+      {m.controls.kinds.length > 1 && <Slide role="group" aria-label="表示の形"><small>表示</small>{m.controls.kinds.map((k: string) => <button key={k} aria-pressed={m.view.kind === k} onClick={() => setKind(k === m.controls.kind ? null : k)}>{k === "list" && !m.view.images ? "行" : KIND_NAMES[k]}</button>)}</Slide>}
     </div>
   );
 }
@@ -231,6 +254,23 @@ export function TopPage({ m }: { m: Row }) {
     </main>
   );
 }
+/** 探す対象を選んでから探す。結果は一覧で開き、条件はURLに残る */
+function Finder({ x }: { x: Row }) {
+  const db = useDb();
+  const [i, setI] = useState(0);
+  const [v, setV] = useState("");
+  const t = x.targets[i] ?? x.targets[0];
+  const go = (value: string) => {
+    const q = new URLSearchParams(t.view ? { v: t.view } : {});
+    if (value.trim()) q.set(t.kind === "text" ? "q" : "f", t.kind === "text" ? value.trim() : `${t.field}:${value.trim()}`);
+    navigate(`${db.base}/t/${encodeURIComponent(t.table)}${q.size ? `?${q}` : ""}`);
+  };
+  return <form className="finder" onSubmit={(e) => (e.preventDefault(), go(v))}>
+    {x.targets.length > 1 && <Slide role="group" aria-label="探す対象" className="controls">{x.targets.map((y: Row, j: number) => <button type="button" key={j} aria-pressed={j === i} onClick={() => (setI(j), setV(""))}>{y.label}</button>)}</Slide>}
+    <div className="row">{t.kind === "choice" ? <select aria-label={t.label} value={v} onChange={(e) => setV(e.target.value)}><option value="">すべて</option>{t.options.map((o: Row) => <option key={o.value} value={o.value}>{o.name}</option>)}</select>
+      : t.kind === "year" ? <input key={i} aria-label={t.label} inputMode="numeric" pattern="[0-9]{4}" title="4けたの西暦" value={v} onChange={(e) => setV(e.target.value)} placeholder="西暦（例：2019）" />
+      : <input key={i} type="search" aria-label={t.label} maxLength={200} value={v} onChange={(e) => setV(e.target.value)} placeholder={`${t.label}から探す`} />}<button className="primary">探す</button></div></form>;
+}
 function TopBlock({ x }: { x: Row }) {
   const db = useDb();
   const base = `${db.base}`;
@@ -241,6 +281,8 @@ function TopBlock({ x }: { x: Row }) {
       case "text": return <Prose html={x.html} />;
       case "tables": return <nav className="shelf">{x.items.map((y: Row, i: number) => <A key={i} href={menuHref(base, y)}><strong>{y.label}</strong>{y.count !== undefined && <span>{y.count}件</span>}</A>)}</nav>;
       case "view": return <ViewBody m={x} items={x.items} />;
+      case "search": return <Finder x={x} />;
+      case "feature": return <>{x.text && <p>{x.text}</p>}<div className="cards">{x.items.map((y: Row) => <ItemCard key={y.id} x={y} sub={y.sub} />)}</div></>;
       case "recent": return <div className="cards">{x.items.map((y: Row) => <ItemCard key={y.id} x={y} />)}</div>;
       case "ranking": return <ol className="rank">{x.items.map((y: Row) => <li key={y.id}><A href={`${base}/r/${y.id}`}>{y.title}</A><em>{y.count}</em>{x.universe.length ? <Strip all={x.universe} on={(i) => y.on.includes(i)} label={y.title} /> : <span className="meter"><span style={{ width: `${(y.count / max) * 100}%` }} /></span>}</li>)}</ol>;
       case "choices": return <nav className="tiles">{x.items.map((y: Row) => <A key={y.value} className={`tile${y.color ? " has" : ""}`} style={paint(y.color)} href={`${base}/t/${encodeURIComponent(x.table)}?${x.view ? `v=${x.view}&` : ""}f=${x.field}:${y.value}`}><span>{y.name}</span><em>{y.count}</em></A>)}</nav>;

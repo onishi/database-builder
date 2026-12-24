@@ -1,3 +1,4 @@
+import { pageInput } from "../src/shared/route";
 import { countText } from "../src/shared/text";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Ctx, Row } from "../src/core/base";
@@ -225,6 +226,28 @@ describe("一覧とトップ", () => {
     expect(by.items[0].title).toBe("一作目");
     expect((await load(c, db, { page: "view", table: "作品", view, choose: { どんでん返し: "あり" } })).total).toBe(3); // ネタバレの項目では絞れない
   });
+  it("読者が、検索や並び順を保ったまま、許した形だけに切り替えられる", async () => {
+    const { c, ai, db, view } = await sample();
+    const old = await load(c, db, { page: "view", view, kind: "table" });
+    expect([old.view.kind, old.controls.kinds]).toEqual(["shelf", []]); // 設定がなければ切り替わらない
+    const v = await run(ai, "update_views", { database_id: db, save: [{ table: "作品", name: "一覧", kind: "card", config: { fields: ["公開日"], ratio: "portrait", density: "compact", sort: [{ field: "公開日" }], controls: { kinds: ["table", "list", "table"], sorts: [{ label: "新しい順", sort: [{ field: "公開日", dir: "desc" }] }] } } }] });
+    const id = v.views[0].id;
+    const base = await load(c, db, { page: "view", view: id });
+    expect(base.view).toMatchObject({ kind: "card", ratio: "portrait", density: "compact" });
+    expect(base.controls).toMatchObject({ kinds: ["card", "table", "list"], kind: "card" });
+    const q = pageInput(db, ["t", "作品"], new URLSearchParams(`v=${id}&k=list&q=作目&o=0`))!;
+    const m = await run(c, "load_page", q);
+    expect(m.view.kind).toBe("list");
+    expect(m.items.map((x: Row) => x.title)).toEqual((await run(c, "load_page", { ...q, kind: "table" })).items.map((x: Row) => x.title));
+    expect(m.items.at(-1).title).toBe("一作目");
+    expect(m.items[0].cells[0].label).toBe("公開日");
+    for (const kind of ["timeline", "<x>"]) expect((await load(c, db, { page: "view", view: id, kind })).view.kind).toBe("card");
+    expect((await run(ai, "preview_page", { database_id: db, page: "view", view: "一覧" })).text).toContain("形の切り替え：card、table、list");
+    await expect(run(ai, "update_views", { database_id: db, save: [{ id, config: { ratio: "9/16" } }] })).rejects.toThrow();
+    // 書き出しと取り消しにも乗る
+    const { database_id } = await run(c, "import_database", { data: await run(c, "export_database", { database_id: db }) });
+    expect((await load(c, database_id, { page: "view", view: "一覧", kind: "list" })).view).toMatchObject({ kind: "list", ratio: "portrait" });
+  });
   it("年ごとの行、シリーズごとの行、年表", async () => {
     const { c, db } = await sample();
     await run(c, "update_views", { database_id: db, save: [
@@ -247,6 +270,85 @@ describe("一覧とトップ", () => {
     expect(rank.items.map((x: Row) => x.count)).toEqual([3, 2]);
     expect(choices.items.map((x: Row) => [x.name, x.count])).toEqual([["第1章", 2], ["第2章", 1]]);
     expect(tables.items.map((x: Row) => x.label)).toEqual(["作品", "主役の紹介"]);
+  });
+  it("詳細ページのタブ。空のタブは出さず、置いた部品を下の段に重ねない", async () => {
+    const { c, ai, db, id } = await sample();
+    const tabs = [{ title: "配役", blocks: [WORK_PAGE.main[0]] }, { title: "シリーズ", blocks: [{ type: "links", path: ["シリーズ"] }] }, { title: "本文", blocks: [{ type: "body" }] }];
+    const save = (t: Row[]) => run(ai, "update_design", { database_id: db, pages: [{ table: "作品", page: { tabs: t } }] });
+    const { change_set_id } = await save(tabs);
+    const m = await load(c, db, { page: "record", record_id: id.w1 });
+    expect(m.tabs.map((x: Row) => x.title)).toEqual(["配役", "シリーズ", "本文"]);
+    expect(m.main.some((x: Row) => x.type === "body")).toBe(false);
+    expect((await load(c, db, { page: "record", record_id: id.w2 })).tabs.map((x: Row) => x.title)).toEqual(["配役", "シリーズ"]);
+    expect((await run(ai, "preview_page", { database_id: db, page: "record", record_id: id.w1 })).text).toContain("タブ「配役」");
+    expect((await run(ai, "get_design", { database_id: db })).design.pages[0].page.tabs.map((x: Row) => x.title)).toEqual(["配役", "シリーズ", "本文"]);
+    await expect(save([tabs[0], tabs[0]])).rejects.toThrow("重なって");
+    const { database_id } = await run(c, "import_database", { data: await run(c, "export_database", { database_id: db }) });
+    expect((await run(c, "get_design", { database_id })).design.pages[0].page.tabs).toHaveLength(3);
+    await run(c, "revert_changes", { database_id: db, change_set_id });
+    expect((await load(c, db, { page: "record", record_id: id.w1 })).tabs).toEqual([]);
+  });
+  it("検索の入口と特集", async () => {
+    const { c, ai, db, id } = await sample();
+    const top = [
+      { type: "search", targets: [{ table: "作品", view: "公開順" }, { table: "作品", field: "公開日", label: "公開年" }, { table: "作品", field: "章" }] },
+      { type: "feature", title: "はじめに", items: [{ record: id.w2, note: "ここから" }, { record: id.c1 }] }];
+    await run(ai, "update_design", { database_id: db, top });
+    const [find, feature] = (await load(c, db, { page: "top" })).blocks;
+    expect(find.targets.map((x: Row) => [x.label, x.kind])).toEqual([["作品", "text"], ["公開年", "year"], ["作品の章", "choice"]]);
+    expect(feature.items.map((x: Row) => [x.title, x.sub])).toEqual([["二作目", "ここから"], ["主役", undefined]]);
+    const { text } = await run(ai, "preview_page", { database_id: db, page: "top" });
+    expect(text).toContain("公開年（年）");
+    expect(text).toContain("ここから");
+    // 入口が作るURLで、その年だけの一覧が開く
+    const m = await run(c, "load_page", pageInput(db, ["t", "works"], new URLSearchParams(`f=${find.targets[1].field}:2010`))!);
+    expect(m.items.map((x: Row) => x.title)).toEqual(["二作目"]);
+    const bad = (b: Row) => expect(run(ai, "update_design", { database_id: db, top: [b] })).rejects.toThrow();
+    await bad({ type: "search", targets: [{ table: "作品", field: "どんでん返し" }] });
+    await bad({ type: "feature", items: [{ record: "rec_aaaaaaaaaaaaaaaa" }] });
+    // 別のデータベースのレコードは、載せられない
+    const other = await sample();
+    const theirs = await run(other.c, "search_records", { database_id: other.db, query: "一作目" });
+    await bad({ type: "feature", items: [{ record: theirs.records[0].id }] });
+    // 削除したものは、特集から消える
+    await run(c, "delete_records", { database_id: db, ids: [id.w2] });
+    expect((await load(c, db, { page: "top" })).blocks[1].items.map((x: Row) => x.title)).toEqual(["主役"]);
+  });
+  it("絞り込みの件数は、今の検索とほかの絞り込みに合わせて数える", async () => {
+    const { c, db } = await sample();
+    await run(c, "update_views", { database_id: db, save: [{ table: "作品", name: "探す", kind: "table", config: { controls: { filters: ["章", "公開日"], counts: true } } }] });
+    const at = (q: string) => run(c, "load_page", pageInput(db, ["t", "works"], new URLSearchParams(`v=探す&${q}`))!);
+    const counts = (m: Row) => m.controls.filters.map((f: Row) => Object.fromEntries(f.options.map((o: Row) => [o.name, o.n])));
+    const m = await at("");
+    expect(counts(m)).toEqual([{ 第1章: 2, 第2章: 1 }, { "2099年": 1, "2010年": 1, "2008年": 1 }]);
+    expect(counts(await at("q=二作目"))).toEqual([{ 第1章: 1, 第2章: 0 }, { "2010年": 1 }]);
+    // 自分の絞り込みは数に影響せず、ほかの項目の数だけが変わる
+    const [arc] = m.controls.filters;
+    const f = await at(`f=${arc.key}:${arc.options[0].value}`);
+    expect(f.total).toBe(2);
+    expect(counts(f)).toEqual([{ 第1章: 2, 第2章: 1 }, { "2010年": 1, "2008年": 1 }]);
+    // 件数を頼まなければ、これまでどおり付けない
+    expect((await load(c, db, { page: "view", view: "公開順" })).controls.filters[0].options[0].n).toBeUndefined();
+  });
+  it("ネタバレの中身を、検索の件数、絞り込み、並び順から推測できない", async () => {
+    const { c, db } = await sample();
+    await run(c, "update_views", { database_id: db, save: [{ table: "作品", name: "探す", kind: "table", config: { controls: { filters: ["章"], counts: true } } }] });
+    const m = await load(c, db, { page: "view", view: "探す", query: "執事" });
+    expect(m.total).toBe(0);
+    expect(m.controls.filters[0].options.map((o: Row) => o.n)).toEqual([0, 0]);
+    // 見えている言葉と組み合わせても同じ。見えている言葉だけなら見つかる
+    expect((await load(c, db, { page: "view", view: "探す", query: "一作目 執事" })).total).toBe(0);
+    expect((await load(c, db, { page: "view", view: "探す", query: "一作目" })).total).toBe(1);
+    const hit = (o: Row) => run(c, "search_records", { database_id: db, query: "執事", ...o });
+    expect((await hit({ hide_spoilers: true })).total).toBe(0);
+    expect((await hit({})).total).toBe(1);
+    const schema = await run(c, "get_schema", { database_id: db });
+    const works = schema.tables.find((t: Row) => t.key === "works");
+    const fid = (k: string) => works.fields.find((f: Row) => f.key === k).id;
+    const all = (await load(c, db, { page: "view", view: "探す" })).items.map((x: Row) => x.title);
+    for (const dir of ["asc", "desc"]) expect((await load(c, db, { page: "view", view: "探す", sort: [{ field: fid("secret"), dir }] })).items.map((x: Row) => x.title)).toEqual(all);
+    expect((await load(c, db, { page: "view", view: "探す", choose: { [fid("twist")]: "あり" } })).total).toBe(3);
+    await expect(run(c, "update_views", { database_id: db, save: [{ table: "作品", name: "x", kind: "table", config: { controls: { filters: ["どんでん返し"], counts: true } } }] })).rejects.toThrow("ネタバレ");
   });
   it("保存する前の設定を、そのままプレビューできる", async () => {
     const { c, db, id } = await sample();
