@@ -13,7 +13,7 @@ export function assertPublicUrl(raw: string, own: string[] = []): URL {
   return u;
 }
 
-export async function safeFetch(ctx: Ctx, raw: string, o: { maxBytes: number; accept: string }): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: string; url: string }> {
+export async function safeFetch(ctx: Ctx, raw: string, o: { maxBytes: number; accept: string; /** 取得できるかだけを確かめ、中身は読まない */ headOnly?: boolean }): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: string; url: string }> {
   const f = ctx.fetch ?? fetch;
   let u = assertPublicUrl(raw, originsOf(ctx.env));
   const signal = AbortSignal.timeout(12_000);
@@ -24,7 +24,9 @@ export async function safeFetch(ctx: Ctx, raw: string, o: { maxBytes: number; ac
       await res.body?.cancel();
       continue;
     }
-    if (!res.ok) throw invalid(`ページを取得できませんでした（HTTP ${res.status}）`);
+    if (!res.ok || o.headOnly) await res.body?.cancel();
+    if (!res.ok) throw invalid(`ページを取得できませんでした（HTTP ${res.status}）`, { status: res.status });
+    if (o.headOnly) return { bytes: new Uint8Array(0), type: res.headers.get("content-type") ?? "", url: u.href };
     const chunks: Uint8Array[] = [];
     let n = 0;
     for await (const c of (res.body ?? new Blob([]).stream()) as unknown as AsyncIterable<Uint8Array>) {
@@ -41,16 +43,31 @@ export async function safeFetch(ctx: Ctx, raw: string, o: { maxBytes: number; ac
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", hellip: "…", mdash: "—", ndash: "–", middot: "·", times: "×", copy: "©", reg: "®", trade: "™", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", laquo: "«", raquo: "»", yen: "¥" };
+const decode = (s: string) =>
+  s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e: string) => {
+    if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
+    const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+    return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "";
+  });
 export function htmlToText(html: string): string {
-  return html
+  return decode(html
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, "")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e: string) => {
-      if (e[0] !== "#") return ENTITIES[e.toLowerCase()] ?? m;
-      const n = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
-      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "";
-    });
+    .replace(/<[^>]*>/g, " "));
+}
+
+/** ページが共有用に指定している画像のURL。画面に出せるよう https にそろえる */
+export function ogImage(html: string, base: string): string | null {
+  const found: Record<string, string> = {};
+  for (const [tag] of html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|template)\b[\s\S]*?<\/\1\s*>/gi, "").matchAll(/<meta\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi)) {
+    const attr = Object.fromEntries([...tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)].map((m) => [m[1].toLowerCase(), decode(m[2] ?? m[3] ?? m[4]).trim()]));
+    const k = (attr.property ?? attr.name ?? "").toLowerCase();
+    if (/^og:image(:secure_url|:url)?$/.test(k) && attr.content) found[k] ??= attr.content;
+  }
+  const u = URL.parse(found["og:image:secure_url"] ?? found["og:image"] ?? found["og:image:url"] ?? "", base);
+  if (!u || !/^https?:$/.test(u.protocol) || u.href === base) return null;
+  u.protocol = "https:";
+  return u.href;
 }
 
 export interface Page {
@@ -59,23 +76,29 @@ export interface Page {
   hash: string | null;
   error: string | null;
 }
+class Unreadable extends Error {
+  constructor(message: string, readonly bytes: Uint8Array<ArrayBuffer>) { super(message); }
+}
+/** ページを取得し、申告された文字コードで文字列にする */
+export async function readHtml(ctx: Ctx, url: string): Promise<{ html: string; type: string; url: string; bytes: Uint8Array<ArrayBuffer> }> {
+  const r = await safeFetch(ctx, url, { maxBytes: 4_000_000, accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5" });
+  if (!/^(text\/|application\/(xhtml|xml|json))/i.test(r.type || "text/html")) throw new Unreadable(`文章として読めない形式です（${r.type}）`, r.bytes);
+  const head = new TextDecoder("latin1").decode(r.bytes.slice(0, 2048));
+  const charset = /charset=["']?([\w-]+)/i.exec(r.type)?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] ?? "utf-8";
+  try {
+    return { ...r, html: new TextDecoder(charset).decode(r.bytes) };
+  } catch {
+    throw new Unreadable(`文字コード ${charset} を読めません`, r.bytes);
+  }
+}
 export async function fetchPage(ctx: Ctx, url: string): Promise<Page> {
   assertPublicUrl(url, originsOf(ctx.env)); // 不正なURLは「未照合」にせず、拒否する
   try {
-    const r = await safeFetch(ctx, url, { maxBytes: 4_000_000, accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5" });
-    if (!/^(text\/|application\/(xhtml|xml|json))/i.test(r.type || "text/html")) return { text: null, hash: await sha256(r.bytes.buffer), error: `文章として読めない形式です（${r.type}）` };
-    const head = new TextDecoder("latin1").decode(r.bytes.slice(0, 2048));
-    const charset = /charset=["']?([\w-]+)/i.exec(r.type)?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1] ?? "utf-8";
-    let raw: string;
-    try {
-      raw = new TextDecoder(charset).decode(r.bytes);
-    } catch {
-      return { text: null, hash: await sha256(r.bytes.buffer), error: `文字コード ${charset} を読めません` };
-    }
-    const text = squash(/^text\/plain|json/i.test(r.type) ? raw : htmlToText(raw));
+    const r = await readHtml(ctx, url);
+    const text = squash(/^text\/plain|json/i.test(r.type) ? r.html : htmlToText(r.html));
     return { text, hash: await sha256(r.bytes.buffer), error: null };
   } catch (e) {
-    return { text: null, hash: null, error: e instanceof Error ? e.message.slice(0, 200) : "取得できませんでした" };
+    return { text: null, hash: e instanceof Unreadable ? await sha256(e.bytes.buffer) : null, error: e instanceof Error ? e.message.slice(0, 200) : "取得できませんでした" };
   }
 }
 

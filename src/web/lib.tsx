@@ -209,12 +209,18 @@ export const relationsFor = (s: Row, table: Row): { rel: Row; dir: "out" | "in";
 /** 保存した画像のIDか、ほかのサイトの画像のURL */
 export const fileUrl = (db: string, ref: string) => (ref.startsWith("https://") ? ref : `/files/${db}/${ref}`);
 export const imageRef = (x: Row): string => x.asset ?? x.url ?? "";
-/** 画像。ほかのサイトの画像は消えることがあるので、読めなければそう表示する */
-export function Img({ of, alt = "", className, lazy }: { of: string; alt?: string; className?: string; lazy?: boolean }) {
+/** 画像。ほかのサイトの画像は消えることがあるので、読めなければそう表示する。文が入らない小さな枠では、代わりに出すものを instead で渡す */
+export function Img({ of, alt = "", className, lazy, instead }: { of: string; alt?: string; className?: string; lazy?: boolean; instead?: ReactNode }) {
   const db = useDb();
   const [bad, setBad] = useState("");
+  if (bad === of && instead) return <>{instead}</>;
   if (bad === of) return <span className={`noimg broken ${className ?? ""}`} role="img" aria-label={alt || "画像"}>画像を読み込めません</span>;
   return <img className={className} src={fileUrl(db.id, of)} alt={alt} loading={lazy ? "lazy" : undefined} decoding="async" referrerPolicy="no-referrer" onError={() => setBad(of)} />;
+}
+/** 一覧の小さな画像。画像がないか、読み込めなければ、名前の頭文字を出す */
+export function Cover({ x }: { x: Row }) {
+  const letter = (title?: string) => <span className={x.color ? "noimg painted" : "noimg"} title={title} aria-hidden>{[...x.title][0]}</span>;
+  return x.image ? <Img of={x.image} lazy instead={letter("画像を読み込めません")} /> : letter();
 }
 export const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 export const duration = (v: number) => {

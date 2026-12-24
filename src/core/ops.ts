@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AppError, invalid, newId, notFound, now, effectiveRole, requireRole, type Ctx, type Role, type Row, type Scope, databaseId, dbPath, dbUrl, SLUG } from "./base";
 import { applyDesign, designInput, menuOf, pageBlock, presentDesign, presentView, saver, stepName, titlesOf, topBlock, VIEW_KINDS, viewConfig } from "./design";
 import { fetchPage, imageType, safeFetch } from "./fetch";
+import { BATCH, fillFromUrl, pendingFills } from "./fill";
 import { createInvite, listMembers, listUsers, revokeInvite, setAdmin, setMember } from "./members";
 import { myNotes, writeMyNote } from "./notes";
 import { purgeDatabase, purgeItems } from "./purge";
@@ -12,7 +13,7 @@ import { pageText, recordPage, topPage, viewPage } from "./page";
 import { exportData, importData } from "./portable";
 import { deleteRecords, filterInput, getRecords, listRecords, loadDictionary, mergeRecords, presentRecords, recordInput, restoreItems, sortInput, writeRecords } from "./records";
 import { applySchema, deleteSchemaItems, fieldsOf, findField, findTable, presentSchema, schemaOperation } from "./schema";
-import { active, loadSchema, parseRow, runTx, type Tx } from "./tx";
+import { active, loadSchema, parseRow, runTx, type Schema, type Tx } from "./tx";
 import { renderMarkdown } from "../shared/links";
 
 export interface Op {
@@ -60,6 +61,14 @@ const tx = (ctx: Ctx, i: Row, summary: string | ((r: any) => string), fn: (t: Tx
     summary: i.summary || summary, idempotencyKey: i.idempotency_key && `${ctx.via}:${i.idempotency_key}`, dryRun: i.dry_run,
     origin: i.user_directed ? "human" : ctx.actor, reverts: reverts && JSON.stringify(reverts),
   }, fn);
+
+/** 登録したあと、URLから埋める画像が残っていれば、次に呼ぶツールを結果に添える */
+async function withFills(ctx: Ctx, write: (seen: (t: Tx) => void) => Promise<Row>): Promise<Row> {
+  let s: Schema | undefined;
+  const out = await write((t) => (s = t.schema));
+  const pending = ctx.via === "mcp" && s && !out.dry_run ? await pendingFills(ctx.env.DB, s) : [];
+  return pending.length ? { ...out, pending_fill: pending, next: "画像をまだ取りに行っていないレコードがあります。登録を終えたら、表ごとに fill_from_url を remaining が 0 になるまで呼んでください" } : out;
+}
 
 // ---------------------------------------------------------------- データベース
 
@@ -132,7 +141,8 @@ op({
     const { results } = await ctx.env.DB.prepare("SELECT table_id, count(*) AS n FROM records WHERE database_id = ? AND deleted_at IS NULL GROUP BY table_id").bind(i.database_id).all<Row>();
     const out = presentSchema(s, Object.fromEntries(results.map((r) => [r.table_id, r.n])));
     const titles = await titlesOf(ctx.env.DB, i.database_id, s.views.map((v) => v.config));
-    return { ...out, views: out.views.map((v: Row) => ({ ...v, config: presentView(s, v, titles).config })), ...(ctx.via === "web" ? { menu: await menuOf(ctx.env.DB, s), role: await requireRole(ctx, i.database_id, "viewer") } : {}) };
+    const pending = ctx.via === "mcp" ? await pendingFills(ctx.env.DB, s) : [];
+    return { ...out, ...(pending.length && { pending_fill: pending }), views: out.views.map((v: Row) => ({ ...v, config: presentView(s, v, titles).config })), ...(ctx.via === "web" ? { menu: await menuOf(ctx.env.DB, s), role: await requireRole(ctx, i.database_id, "viewer") } : {}) };
   },
 });
 op({
@@ -189,7 +199,7 @@ op({
     "・新規レコード同士は ref でつなげる。・人が入力した値は、user_directed なしでは変えられない。\n" +
     "・WebページやPDFなど資料をもとに登録するときは、代わりに import_with_sources を使って根拠を残す。・推測で値を埋めない。分からなければ空のままにする。",
   shape: { ...write, records: z.array(recordInput).min(1).max(200) },
-  run: (ctx, i) => tx(ctx, i, (r) => (r.records.length === 1 ? `「${r.records[0].title}」を${r.records[0].created ? "追加" : "更新"}` : `${r.records.length}件を保存（新規${r.created_count}件）`), (t) => writeRecords(t, i.records)),
+  run: (ctx, i) => withFills(ctx, (seen) => tx(ctx, i, (r) => (r.records.length === 1 ? `「${r.records[0].title}」を${r.records[0].created ? "追加" : "更新"}` : `${r.records.length}件を保存（新規${r.created_count}件）`), (t) => (seen(t), writeRecords(t, i.records)))),
 });
 op({
   name: "delete_records", title: "レコードを削除", scope: "destructive", description: "レコードをごみ箱に入れる。つながりも隠れるが、復元すると戻る。",
@@ -291,7 +301,7 @@ op({
   shape: { ...write, ...importInput },
   async run(ctx, i) {
     const page = i.source.url ? await fetchPage(ctx, i.source.url) : { text: null, hash: null, error: "URLのない資料" };
-    return runTx(ctx, i.database_id, { summary: (r) => i.summary || `「${i.source.title}」から取り込み（新規${r.created_count}件、既存${r.matched_count}件）`, idempotencyKey: i.idempotency_key && `${ctx.via}:${i.idempotency_key}`, dryRun: i.dry_run, origin: "import" }, (t) => importWithSources(t, i, page));
+    return withFills(ctx, (seen) => runTx(ctx, i.database_id, { summary: (r) => i.summary || `「${i.source.title}」から取り込み（新規${r.created_count}件、既存${r.matched_count}件）`, idempotencyKey: i.idempotency_key && `${ctx.via}:${i.idempotency_key}`, dryRun: i.dry_run, origin: "import" }, (t) => (seen(t), importWithSources(t, i, page))));
   },
 });
 op({
@@ -361,6 +371,20 @@ op({
     const r = await safeFetch(ctx, i.url, { maxBytes: 10_000_000, accept: "image/*" });
     return saveImage(ctx, i.database_id, r.bytes, i.url);
   },
+});
+op({
+  name: "fill_from_url", title: "URL先から画像を埋める", scope: "write",
+  description:
+    "config に fill_from のある image 型の項目を、レコードのURLのページにある og:image で埋める。ページはサービスが開くので、自分で開いたり、画像を見て選んだりしなくてよい。\n" +
+    `・1回に最大${BATCH}件。remaining が 0 になるまで、同じ引数で繰り返し呼ぶ。・まだ見に行っていない空欄だけが対象で、入っている画像は変えない。\n` +
+    "・取れなかったものは not_filled に理由つきで返る（none 画像の指定がない、refused サイトが断った、failed 一時的な失敗など）。推測した画像で代わりに埋めない。\n" +
+    "・結果は呼び出しごとに1つの変更セットになり、revert_changes で取り消せる。",
+  shape: {
+    database_id, table: z.string().describe("テーブルの key か名前"), field: z.string().optional().describe("画像の項目の key。設定のある項目が1つなら省略できる"),
+    ids: z.array(z.string()).min(1).max(BATCH).optional().describe("特定のレコードだけを、前の結果にかかわらず見に行く"),
+    retry: z.boolean().optional().describe("前に取れなかったもの（1時間以上前）も、もう一度試す"),
+  },
+  run: (ctx, i) => fillFromUrl(ctx, i),
 });
 export async function saveImage(ctx: Ctx, databaseId: string, bytes: Uint8Array<ArrayBuffer>, sourceUrl?: string): Promise<Row> {
   const type = imageType(bytes);

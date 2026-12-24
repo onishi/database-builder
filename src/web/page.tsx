@@ -1,6 +1,6 @@
 /** サーバーが組み立てたページ（src/core/page.ts）を描く */
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { A, fileUrl, imageRef, Img, LoadMore, navigate, op, Slide, Spoiler, State, tableOf, useDb, useOp, usePath, useTyped, Value, when, type Row } from "./lib";
+import { A, Cover, fileUrl, imageRef, Img, LoadMore, navigate, op, Slide, Spoiler, State, tableOf, useDb, useOp, usePath, useTyped, Value, when, type Row } from "./lib";
 import { pageInput } from "../shared/route";
 import { countText } from "../shared/text";
 import { MapView } from "./map";
@@ -43,7 +43,7 @@ export function ItemCard({ x, sub }: { x: Row; sub?: ReactNode }) {
   const cells = (x.cells ?? []).filter((c: Row | null) => c && !(x.image && c.field?.type === "image" && c.v.some((i: Row) => imageRef(i) === x.image)));
   return (
     <A className="card" style={paint(x.color)} href={href(db.base, x)}>
-      {x.image ? <Img of={x.image} lazy /> : <span className={x.color ? "noimg painted" : "noimg"} aria-hidden>{[...x.title][0]}</span>}
+      <Cover x={x} />
       <strong>{x.title}</strong>
       <small>{sub ?? (cells.length ? cells.map((c: Row, i: number) => <span key={i} className="line">{c.items ? c.items.map((y: Row) => y.title).join("、") : <Cell c={c} />}</span>) : x.summary)}</small>
     </A>
@@ -156,7 +156,7 @@ function ThumbRow({ x, images }: { x: Row; images: boolean }) {
   const db = useDb();
   // 左に出す画像は、項目に選ばれていても繰り返さない
   const cells = (x.cells ?? []).filter((c: Row | null) => c && c.field?.type !== "image");
-  return <li className={x.color ? "has" : undefined} style={paint(x.color)}>{images && <A href={href(db.base, x)} tabIndex={-1} aria-hidden>{x.image ? <Img of={x.image} lazy /> : <span className={x.color ? "noimg painted" : "noimg"}>{[...x.title][0]}</span>}</A>}
+  return <li className={x.color ? "has" : undefined} style={paint(x.color)}>{images && <A href={href(db.base, x)} tabIndex={-1} aria-hidden><Cover x={x} /></A>}
     <div><A href={href(db.base, x)}>{x.title}</A>{cells.length ? <p>{cells.map((c: Row, i: number) => <span key={i}><Cell c={c.field?.type === "markdown" ? { ...c, v: String(c.v).slice(0, 80) } : c} /></span>)}</p> : x.summary && <p>{x.summary}</p>}</div></li>;
 }
 /** 一覧の中身。m.view.kind の形で描く */

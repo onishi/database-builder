@@ -220,9 +220,10 @@ export function parseConfig(type: FieldType, input: Row | undefined, prev: Row =
   const c: Row = { ...prev, ...input };
   const allowed: Record<FieldType, string[]> = {
     text: ["max_length", "unique"], markdown: ["spoiler"], number: ["integer", "unit", "min", "max"], duration: [], date: [],
-    datetime: ["timezone"], boolean: ["true_label", "false_label"], select: ["options", "multiple"], url: ["unique"], image: ["multiple"], location: [],
+    datetime: ["timezone"], boolean: ["true_label", "false_label"], select: ["options", "multiple"], url: ["unique"], image: ["multiple", "fill_from"], location: [],
   };
   for (const k of Object.keys(c)) if (![...allowed[type], "spoiler"].includes(k)) delete c[k];
+  if (!c.fill_from) delete c.fill_from;
   if (type === "select") {
     const old: Row[] = prev.options ?? [];
     const seen = new Set<string>();
