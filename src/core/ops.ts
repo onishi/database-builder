@@ -457,6 +457,7 @@ const PARTS = {
     曲を披露したツアーと公演数: { type: "links", title: "披露したツアー", path: ["披露した公演", "ツアー"], show_total: true, sort: { by: "開始日", dir: "desc" } },
     出ている時期の帯: { type: "links", title: "登場時期", path: ["登場作品"], as: "strip", strip_view: "公開順のビュー" },
     ツアーの公演ごとのセットリストを比べる: { type: "links", title: "セットリストの変化", path: ["公演", "演奏曲"], as: "compare", sort: { by: "via:開催日" } },
+    スレッドのレスを返信のツリーで: { type: "links", title: "ツリー", path: ["投稿"], as: "tree", parent: "返信先", with: ["内容", "投稿日時"], sort: { by: "投稿日時" } },
   },
   決まり: "1段のリレーション名は、そのテーブルから見た名前を使う。自由なHTMLやCSSは使えない。配置していない項目は自動で足されるので、消したいものは hidden に入れる。ネタバレ扱いのフィールドはどこに置いても隠れる。",
 };

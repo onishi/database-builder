@@ -20,7 +20,7 @@ const swap = <T,>(xs: T[], i: number, j: number): T[] => { const n = [...xs]; [n
 
 const PAGE_PARTS: Opt[] = [["body", "本文"], ["summary", "短い説明"], ["links", "つながり"], ["fields", "項目の表"], ["text", "長文の項目"], ["images", "画像"], ["neighbors", "前後の移動"], ["map", "地図"], ["note", "自分の記録"], ["backlinks", "触れているページ"], ["sources", "出典"]];
 const TOP_PARTS: Opt[] = [["search", "検索の入口"], ["feature", "特集（選んだもの）"], ["view", "一覧（ビュー）"], ["recent", "新しいもの・これから"], ["ranking", "つながりの多い順"], ["choices", "選択肢ごとの入口"], ["text", "文章"], ["tables", "メニューの一覧"], ["updated", "最近の更新"]];
-const STYLES: Opt[] = [["list", "一覧"], ["tiles", "札"], ["cards", "カード"], ["inline", "1行"], ["strip", "分布の帯"], ["compare", "比較の表"]];
+const STYLES: Opt[] = [["list", "一覧"], ["tiles", "札"], ["cards", "カード"], ["inline", "1行"], ["strip", "分布の帯"], ["compare", "比較の表"], ["tree", "返信のツリー"]];
 
 /** 部品の並び。順番を変え、開いて中を直す */
 function Parts({ xs, kinds, set, form, move }: { xs: Row[]; kinds: Opt[]; set: (xs: Row[]) => void; form: (x: Row, up: (p: Row) => void) => ReactNode; move?: (x: Row, i: number) => ReactNode }) {
@@ -31,7 +31,7 @@ function Parts({ xs, kinds, set, form, move }: { xs: Row[]; kinds: Opt[]; set: (
 }
 
 /** まだ選び終えていない部品は、プレビューにも保存にも含めない */
-const ready = (x: Row): boolean => ({ links: () => !!x.path?.[0] && (x.as !== "strip" || !!x.strip_view) && (x.as !== "compare" || !!x.path[1]), fields: () => !!x.fields?.length, text: () => !!(x.field || x.text), neighbors: () => !!x.views?.length, view: () => !!x.view, recent: () => !!(x.view && x.date), ranking: () => !!(x.view && x.by), choices: () => !!(x.table && x.field), search: () => !!x.targets?.some((y: Row) => y.table), feature: () => !!x.items?.length } as Record<string, () => boolean>)[x.type]?.() ?? true;
+const ready = (x: Row): boolean => ({ links: () => !!x.path?.[0] && (x.as !== "strip" || !!x.strip_view) && (x.as !== "compare" || !!x.path[1]) && (x.as !== "tree" || !!x.parent), fields: () => !!x.fields?.length, text: () => !!(x.field || x.text), neighbors: () => !!x.views?.length, view: () => !!x.view, recent: () => !!(x.view && x.date), ranking: () => !!(x.view && x.by), choices: () => !!(x.table && x.field), search: () => !!x.targets?.some((y: Row) => y.table), feature: () => !!x.items?.length } as Record<string, () => boolean>)[x.type]?.() ?? true;
 const readyParts = (xs: Row[]): Row[] => xs.filter(ready).map((x) => ({ ...x, ...(x.where ? { where: x.where.filter((c: Row) => c.by && c.in?.length) } : {}) }));
 const readyPage = (p: Row): Row => ({ ...p, ...Object.fromEntries(["main", "side", "bottom"].filter((a) => p[a]).map((a) => [a, readyParts(p[a])])), ...(p.tabs ? { tabs: p.tabs.filter((x: Row) => x.title?.trim()).map((x: Row) => ({ ...x, blocks: readyParts(x.blocks) })) } : {}) });
 
@@ -57,14 +57,16 @@ function LinksForm({ x, up, t }: { x: Row; up: (p: Row) => void; t: Row }) {
   const pre = (on: string, xs: Opt[], name: string): Opt[] => xs.map(([k, n]) => [`${on}:${k}`, `${name}：${n}`]);
   const scope: Opt[] = [...[rel(x.path?.[0]), rel(x.path?.[1])].flatMap((r) => (r ? pre("rel", fieldOpts(r), "つながり") : [])), ...(two && mid ? pre("via", [...fieldOpts(mid), ...stepOpts(s, mid)], mid.name) : []), ...(end ? pre("target", [...fieldOpts(end), ...(two ? [] : stepOpts(s, end))], end.name) : [])];
   const uniq = scope.filter(([k], i) => scope.findIndex(([y]) => y === k) === i);
-  const reset = { with: undefined, where: undefined, fallback: undefined, group_by: undefined, sort: undefined, number: undefined, strip_view: undefined };
+  const reset = { with: undefined, where: undefined, fallback: undefined, group_by: undefined, sort: undefined, number: undefined, strip_view: undefined, parent: undefined, ...(["tree", "compare"].includes(x.as) ? { as: undefined } : {}) };
+  const self: Opt[] = !two && end ? relationsFor(s, end).filter((y) => y.other.id === end.id).map((y) => [`target:${y.rel.id}:${y.dir}`, y.label]) : [];
   const optionsOf = (by?: string): Opt[] | undefined => { const f = [...s.tables, ...s.relations].flatMap((o: Row) => o.fields).find((f: Row) => f.id === by?.split(":")[1]); return f?.config.options?.map((o: Row) => [o.id, o.name]); };
   const cond = (c: Row, set: (c: Row) => void) => <><Pick label="項目" v={c.by} opts={uniq} set={(by) => set({ by, in: [] })} />{c.by && (optionsOf(c.by) ? <Many label="次のどれか" v={c.in} opts={optionsOf(c.by)!} set={(xs) => set({ ...c, in: xs })} /> : <Titles by={c.by} v={c.in ?? []} set={(xs) => set({ ...c, in: xs })} />)}</>;
   return <>
     <Pick label="たどるつながり" v={x.path?.[0]} opts={stepOpts(s, t)} set={(p) => up({ ...reset, path: p ? [p] : undefined })} />
     {mid && <Pick label="さらにその先（中間を飛ばす）" v={x.path?.[1]} opts={stepOpts(s, mid)} set={(p) => up({ ...reset, path: p ? [x.path[0], p] : [x.path[0]] })} />}
     {mid && <><Txt label="見出し" v={x.title} set={(title) => up({ title })} />
-      <Pick label="形" none={null} v={x.as ?? "list"} opts={STYLES.filter(([k]) => two || k !== "compare")} set={(as) => up({ as })} />
+      <Pick label="形" none={null} v={x.as ?? "list"} opts={STYLES.filter(([k]) => k === "compare" ? two : k === "tree" ? self.length > 0 : true)} set={(as) => up({ as })} />
+      {x.as === "tree" && <Pick label="親を指すつながり（返信先など）" v={x.parent} opts={self} set={(parent) => up({ parent })} />}
       {x.as === "strip" ? <Pick label="全体の並びに使うビュー" v={x.strip_view} opts={viewOpts(s, end)} set={(strip_view) => up({ strip_view })} /> : x.as === "compare" ? <>
         <Pick label="列の並び順" none="標準" v={x.sort?.by} opts={uniq.filter(([k]) => k.startsWith("via") && !k.includes("rlt_"))} set={(by) => up({ sort: by ? { by, dir: "asc" } : undefined })} /></> : <>
         <Many label="横に添える項目" v={x.with} opts={uniq} set={(xs) => up({ with: xs.length ? xs : undefined })} />
