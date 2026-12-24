@@ -44,7 +44,7 @@ export function ItemCard({ x, sub }: { x: Row; sub?: ReactNode }) {
   return (
     <A className="card" style={paint(x.color)} href={href(db.base, x)}>
       <Cover x={x} />
-      <strong>{x.title}</strong>
+      <strong title={x.title}>{x.title}</strong>
       <small>{sub ?? (cells.length ? cells.map((c: Row, i: number) => <span key={i} className="line">{c.items ? c.items.map((y: Row) => y.title).join("、") : <Cell c={c} />}</span>) : x.summary)}</small>
     </A>
   );
