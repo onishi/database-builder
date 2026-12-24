@@ -221,6 +221,13 @@ export function ViewOptions({ t, kind, c, up }: { t: Row; kind: string; c: Row; 
   const groups = fieldOpts(t, ["select", "date", "text", "number", "boolean"]);
   const sorts: Opt[] = [["title", "名前"], ["updated_at", "更新日時"], ...t.fields.filter((f: Row) => !["markdown", "image", "location"].includes(f.type)).map((f: Row) => [f.id, f.name] as Opt), ...stepOpts(s, t).map(([k, n]) => [k, `${n}の件数`] as Opt)];
   const ctl = c.controls ?? {};
+  // 一覧の中に並べる、つながる相手。並び順と数を決められる
+  const linked = relationsFor(s, t).map((x) => ({ ...x, id: `${x.rel.id}:${x.dir}` })).filter((x) => c.fields?.includes(x.id) || (kind === "rows" && c.items?.path === x.id));
+  const setLinked = (path: string, p: Row) => {
+    const n = JSON.parse(JSON.stringify({ path, ...c.linked?.find((x: Row) => x.path === path), ...p }));
+    const xs = [...(c.linked ?? []).filter((x: Row) => x.path !== path), ...(n.sort || n.limit ? [n] : [])];
+    up({ linked: xs.length ? xs : undefined });
+  };
   const setCtl = (p: Row) => { const n = { ...ctl, ...p }; up({ controls: n.filters?.length || n.sorts?.length || n.kinds?.length ? n : undefined }); };
   return <>
     {kind === "shelf" && <Pick label="背の高さに使う項目" v={c.size} opts={[...fieldOpts(t, ["number", "duration"]), ...stepOpts(s, t)]} set={(size) => up({ size })} />}
@@ -234,6 +241,10 @@ export function ViewOptions({ t, kind, c, up }: { t: Row; kind: string; c: Row; 
     {kind === "table" && <Many label="件数を棒で見せるつながり" v={c.counts} opts={stepOpts(s, t)} set={(xs) => up({ counts: xs.length ? xs : undefined })} />}
     <Pick label="並べ替え" none="名前" v={c.sort?.[0]?.field} opts={sorts} set={(f) => up({ sort: f ? [{ field: f, dir: c.sort?.[0]?.dir ?? "asc" }] : undefined })} />
     {c.sort && <Check label="大きい・新しいものから" v={c.sort[0].dir === "desc"} set={(x) => up({ sort: [{ ...c.sort[0], dir: x ? "desc" : "asc" }, ...c.sort.slice(1)] })} />}
+    {linked.map((x) => { const l = c.linked?.find((y: Row) => y.path === x.id) ?? {}; return <fieldset key={x.id}><legend>「{x.label}」の並び</legend>
+      <Pick label="並べ替え" none="標準" v={l.sort?.by} opts={[["title", "名前"], ...fieldOpts(x.other, ["text", "number", "date", "datetime", "duration", "select", "boolean"])]} set={(by) => setLinked(x.id, { sort: by ? { by, dir: l.sort?.dir ?? "asc" } : undefined })} />
+      {l.sort && <Check label="大きい・新しいものから" v={l.sort.dir === "desc"} set={(d) => setLinked(x.id, { sort: { ...l.sort, dir: d ? "desc" : "asc" } })} />}
+      {c.fields?.includes(x.id) && <Num label="1件に並べる数（標準は6、最大30）" v={l.limit} set={(n) => setLinked(x.id, { limit: n && Math.min(30, n) })} />}</fieldset>; })}
     <Many label="読む人が押せる絞り込み（日付は年ごと）" v={ctl.filters} opts={fieldOpts(t, ["select", "boolean", "date"])} set={(filters) => setCtl({ filters })} />
     {ctl.filters?.length > 0 && <Check label="絞り込みに件数を添える" v={ctl.counts} set={(counts) => setCtl({ counts: counts || undefined })} />}
     <Many label="読む人が切り替えられる形" v={ctl.kinds} opts={["table", "card", "list"].map((k) => [k, KIND_NAMES[k]] as Opt)} set={(kinds) => setCtl({ kinds: kinds.length ? kinds : undefined })} />

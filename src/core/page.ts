@@ -98,6 +98,14 @@ class Builder {
   }
 }
 
+/** 並べ替えに使う値。選択肢は、決めた順 */
+const sortValue = (f: FieldDef, v: any): any => v === undefined || v === null ? undefined : f.type === "select" ? (f.config.options ?? []).findIndex((o: Row) => o.id === v[0]) : f.type === "date" ? v.value : f.type === "datetime" ? v.utc : v;
+/** 値のないものは、向きによらず最後に置く。同じ値は元の順 */
+function sortedBy<T>(xs: T[], dir: string | undefined, key: (x: T) => any): T[] {
+  const sign = dir === "desc" ? -1 : 1;
+  return xs.map((x) => ({ x, k: key(x) })).sort((a, c) => (a.k === c.k ? 0 : a.k === undefined ? 1 : c.k === undefined ? -1 : a.k < c.k ? -sign : a.k > c.k ? sign : 0)).map((y) => y.x);
+}
+
 /** 保存した後に定義が変わっていても開けるよう、今使えるものだけにする */
 function usable(s: Schema, v: Row): Row {
   const t = v.table_id;
@@ -228,11 +236,9 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
           if (x.sort.by === "count") return new Set(y.es.map((e) => e.via?.id ?? e.rels[0].rid)).size;
           if (x.sort.by === "title") return y.es[0].target?.reading || y.m.title;
           if (refs.sort?.step) return near(y.es[0], refs.sort)[0]?.title;
-          const v = raw(y.es[0], refs.sort!);
-          return v === undefined ? undefined : f!.type === "select" ? (f!.config.options ?? []).findIndex((o: Row) => o.id === v[0]) : f!.type === "date" ? v.value : f!.type === "datetime" ? v.utc : v;
+          return sortValue(f!, raw(y.es[0], refs.sort!));
         };
-        const sign = x.sort.dir === "desc" ? -1 : 1;
-        rows = rows.map((y) => ({ y, k: key(y) })).sort((a, c) => (a.k === undefined ? 1 : c.k === undefined ? -1 : a.k < c.k ? -sign : a.k > c.k ? sign : 0)).map((y) => y.y);
+        rows = sortedBy(rows, x.sort.dir, key);
       }
       if (refs.parent) rows = treeOrder(rows.map((y) => y.m.id), (i) => near(rows[i].es[0], refs.parent!).map((y) => y.id)).map(({ i, depth }) => ({ ...rows[i], m: { ...rows[i].m, depth } }));
       let n = 0;
@@ -367,7 +373,17 @@ export async function viewPage(db: D1Database, s: Schema, tableRef: string, q: V
   ]);
   const numbers = new Map(counted.map((f, i) => [f.id, counts1[i]]));
   const steps = [...cols.flatMap((x) => (x.step ? [x.step] : [])), ...counts, ...(sizeStep ? [sizeStep] : []), ...(lane ? [lane] : [])];
-  const edges = await loadEdges(db, [{ ids: rows.map((r) => r.id), steps }]);
+  const loaded = await loadEdges(db, [{ ids: rows.map((r) => r.id), steps }]);
+  const linked = new Map(((c.linked ?? []) as Row[]).flatMap((x) => { const step = stepOf(s, t.id, x.path); return step ? [[stepId(step), x] as const] : []; }));
+  const edges = (id: string, step: Step) => {
+    const es = loaded(id, step);
+    const by = linked.get(stepId(step))?.sort;
+    if (!by) return es;
+    if (by.by === "title") return sortedBy(es, by.dir, (e) => e.row.reading || e.row.title);
+    // 伏せている項目で並べ替えると、順番から中身を推測できてしまう
+    const f = findField(s, step.table, by.by);
+    return f && !f.config.spoiler ? sortedBy(es, by.dir, (e) => sortValue(f, e.row.props[f.id])) : es;
+  };
   const label = (r: Lite) => {
     if (!g) return undefined;
     const x = r.props[g.id];
@@ -383,7 +399,7 @@ export async function viewPage(db: D1Database, s: Schema, tableRef: string, q: V
       cells: cols.map((x) => {
         if (x.field) return b.cell(x.field, r.props[x.field.id]) ?? null;
         const es = edges(r.id, x.step!);
-        return es.length ? { label: stepLabel(x.step!), items: es.slice(0, 6).map((e) => b.item(e.row)), total: es.length } : null;
+        return es.length ? { label: stepLabel(x.step!), items: es.slice(0, linked.get(stepId(x.step!))?.limit ?? 6).map((e) => b.item(e.row)), total: es.length } : null;
       }),
       ...(counts.length ? { counts: counts.map((x) => edges(r.id, x).length) } : {}),
       ...(sizeField ? { size: r.props[sizeField.id] ?? 0 } : sizeStep ? { size: edges(r.id, sizeStep).length } : {}),

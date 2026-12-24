@@ -413,7 +413,7 @@ async function checkView(t: Tx, row: Row): Promise<void> {
 op({
   name: "update_views", title: "ビューを変える", scope: "write", description: "テーブルの一覧の見せ方を追加・変更・削除する。データは変わらない。config を渡すと丸ごと置き換わる。\n" +
     "・table 表（density で行の密度）、card 画像のカード（ratio で縦横比）、list 小さな画像つきの行、shelf 背表紙の棚（size で高さ）、rows 見出しやレコードごとの行に札を並べる、tiles 札、timeline 年表（group_by で時代、time で時期）。\n" +
-    "・sort と counts にはリレーションも使え、つながりの件数になる。・controls で、読む人が押せる絞り込み、並び順、形の切り替えを置ける。\n" +
+    "・sort と counts にはリレーションも使え、つながりの件数になる。・controls で、読む人が押せる絞り込み、並び順、形の切り替えを置ける。・linked で、fields などに出したつながる相手の並び順と数を決める（板ごとに新しいスレッドから10件、など）。\n" +
     "・色分け、メニュー、トップ、詳細ページは update_design で変える。結果は preview_page で確かめる。",
   shape: { ...write, save: z.array(z.object({ id: z.string().optional(), table: z.string().optional(), name: z.string().trim().min(1).max(60).optional(), kind: z.enum(VIEW_KINDS).optional(), config: viewConfig.optional() })).max(30).optional(), delete_ids: z.array(z.string()).max(30).optional(), order: z.array(z.string()).max(200).optional().describe("ビューのIDを並べたい順に。各テーブルの先頭が、一覧を開いたときの最初の形になる") },
   run: (ctx, i) => tx(ctx, i, "見せ方を変更", async (t) => {

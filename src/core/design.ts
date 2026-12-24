@@ -81,6 +81,8 @@ export type DesignInput = z.infer<z.ZodObject<typeof designInput>>;
 export const VIEW_KINDS = ["table", "card", "list", "shelf", "rows", "tiles", "timeline"] as const;
 /** 同じ設定のまま、読者が切り替えられる形 */
 export const SWITCH_KINDS = ["table", "card", "list"] as const;
+/** つながる相手を並べ替えられる型 */
+const LINKED_SORTS = ["text", "number", "date", "datetime", "duration", "select", "boolean"];
 export const viewConfig = z.object({
   fields: z.array(ref).max(30).optional().describe("表示するフィールドやリレーション"), filters: z.array(filterInput).max(20).optional(), sort: z.array(sortInput).max(5).optional(),
   image: ref.optional().describe("card と list に使う image 型フィールド。省略すると最初の画像"),
@@ -91,6 +93,10 @@ export const viewConfig = z.object({
   size: ref.optional().describe("shelf の背の高さに使う、数値のフィールドかリレーション（件数）"),
   time: ref.optional().describe("timeline の左に出すフィールド"),
   items: z.object({ path: ref.describe("リレーション"), number: z.object({ by: ref.optional(), in: z.array(z.string()).max(30).optional() }).optional() }).optional().describe("rows で、1レコードを1行にして、つながる相手を札で並べる（シリーズと作品など）"),
+  linked: z.array(z.object({
+    path: ref.describe("fields か items に入れたリレーション"), limit: z.number().int().min(1).max(30).optional().describe("1件に並べる数。既定は6。残りは件数で示す。rows の items には効かない"),
+    sort: z.object({ by: ref.describe("相手のフィールドか title"), dir: z.enum(["asc", "desc"]).default("asc") }).optional(),
+  })).max(10).optional().describe("一覧の中に並べる、つながる相手の並び順と数。板ごとに新しいスレッドから、など"),
   numbered: z.boolean().optional().describe("tiles と rows の札に通し番号を付ける"),
   controls: z.object({ counts: z.boolean().optional().describe("絞り込みの選択肢に、今の検索と絞り込みに合う件数を添える"), filters: z.array(ref).max(6).optional().describe("読者が押せる絞り込み。select、boolean、date（年ごと）のフィールド"), sorts: z.array(z.object({ label: z.string().min(1).max(30), sort: z.array(sortInput).min(1).max(3) })).max(8).optional(), kinds: z.array(z.enum(SWITCH_KINDS)).max(3).optional().describe("読者が切り替えられる形。検索、絞り込み、並び順はそのまま残る") }).optional().describe("読む人がその場で切り替えられるもの"),
 });
@@ -383,6 +389,12 @@ export class Converter {
     if (c.counts) o.counts = this.list(c.counts, (k) => this.step(tableId, k));
     if (c.size) o.size = findField(this.s, tableId, c.size) ? this.field(tableId, c.size, "高さ", ["number", "duration"]) : this.step(tableId, c.size);
     if (c.time) o.time = this.field(tableId, c.time, "時期");
+    if (c.linked) o.linked = c.linked.map((x: Row) => {
+      const path = this.step(tableId, x.path);
+      const to = path && stepOf(this.s, tableId, x.path)!.table;
+      const by = to && x.sort && (x.sort.by === "title" ? "title" : this.field(to, x.sort.by, "並べ替え", LINKED_SORTS));
+      return path && { path, ...(x.limit ? { limit: x.limit } : {}), ...(by ? { sort: { by, dir: x.sort.dir } } : {}) };
+    }).filter(Boolean);
     if (c.controls) o.controls = {
       ...(c.controls.filters ? { filters: this.list(c.controls.filters, (k) => this.field(tableId, k, "絞り込み", ["select", "boolean", "date"])) } : {}),
       ...(c.controls.sorts ? { sorts: c.controls.sorts.map((x: Row) => ({ ...x, sort: sorts(x.sort) })).filter((x: Row) => x.sort.length) } : {}),
