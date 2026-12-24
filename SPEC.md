@@ -1,9 +1,10 @@
 # database-builder 仕様書
 
-- 版：1.7（2026-12-24）。組み込みLLMの不採用を決定した
+- 版：1.8（2026-12-24）。M7までの実装に合わせて、データモデル、MCPツール、権限の記述を直した
 - 位置づけ：`SPEC_DRAFT_1.md` と `SPEC_DRAFT_2.md` を統合した正本。食い違うときは本書を優先する
 - 開発の順番：[ROADMAP.md](ROADMAP.md)
-- サービス名：未定（本書では「本サービス」と呼ぶ）
+- 実装の詳細：[データベースの設計](docs/database.md)、[実装の構成](docs/architecture.md)
+- サービス名：画面とAIクライアントには「Database Builder」と表示する（本書では「本サービス」と呼ぶ）
 
 **記号の意味**
 
@@ -99,10 +100,11 @@
 | 属性 | 用途 |
 | --- | --- |
 | `title` タイトル | 表示、検索、自動リンク。同名を許す |
-| `title_reading` ふりがな | 並べ替え、検索 |
+| `reading` ふりがな | 並べ替え、検索 |
 | `aliases` 別名 | 検索、自動リンク、重複の検出 |
 | `summary` 短い説明 | リンクのプレビュー、カード |
 | `body` 本文 | Markdown。空でもよい |
+| `autolink` 自動リンク | このレコードの名前を、本文中で自動リンクの対象にするか |
 | `props` | ユーザー定義フィールドの値 |
 
 **タイトルの自動生成**：「出演」のような関係を表すテーブルでは、タイトルを手で付けるのが不自然になる。テーブルに`title_template`（例：`{人物} / {キャラクター}（{作品}）`）を設定でき、参照先の名前が変われば作り直す。この種のテーブルは、既定で自動リンクの対象外とする。
@@ -124,16 +126,18 @@
 | 型 | 用途の例 | 主な設定 |
 | --- | --- | --- |
 | `text` 短文 | 型番、キャッチコピー | 最大文字数、重複禁止 |
-| `markdown` 長文 | あらすじ、見どころ | ネタバレ扱い |
+| `markdown` 長文 | あらすじ、見どころ | — |
 | `number` 数値 | 価格、動員数、BPM | 整数か小数、単位、範囲 |
-| `duration` 長さ | 曲の長さ、上映時間 | 表示形式 |
-| `date` 日付 | 発売日、結成年 | 年だけ、年月だけも可 |
+| `duration` 長さ | 曲の長さ、上映時間 | —（秒で保存し、`4:05`の形で見せる） |
+| `date` 日付 | 発売日、結成年 | —（年だけ、年月だけも入れられる） |
 | `datetime` 日時 | 開演時刻 | タイムゾーン |
 | `boolean` はい/いいえ | 解散済み | 表示ラベル |
-| `select` 選択肢 | ジャンル、媒体 | 選択肢、色、複数選択 |
-| `url` リンク | 公式サイト | 表示名 |
-| `image` 画像 | ジャケット、写真 | 複数可、代替テキスト。コピーをR2に保存するか、`https://`のURLのまま持つかを、画像ごとに選べる |
-| `location` 位置情報 | 会場、ロケ地 | 正確な地点か、おおまかな地域か |
+| `select` 選択肢 | ジャンル、媒体 | 選択肢、複数選択。色は見せ方の設定（[9.3](#93-閲覧画面のカスタマイズ)）で付ける |
+| `url` リンク | 公式サイト | 重複禁止 |
+| `image` 画像 | ジャケット、写真 | 複数可。画像ごとに代替テキストを持つ。コピーをR2に保存するか、`https://`のURLのまま持つかを、画像ごとに選べる |
+| `location` 位置情報 | 会場、ロケ地 | —（緯度、経度、住所） |
+
+どの型にも、共通の設定として「必須」と「ネタバレ扱い」を付けられる。
 
 値の決まり：
 
@@ -164,61 +168,20 @@ DBはCloudflare D1（SQLite）とし、全データベースを1つのD1に置�
 
 JSONの列は`TEXT`に保存する。1行の上限が2MBなので、本文と`props`には保存時に大きさの上限を設ける。
 
-以下は概念を示すもので、作成日時などの共通列、索引、細かな制約は省略している。
+21のテーブルからなる。列、制約、索引、JSONの形は[データベースの設計](docs/database.md)にまとめ、正本は`migrations/`とする。
 
-```sql
--- 利用者とデータベース
-users            (id, iss, sub, name, can_create_database)  -- (iss, sub)で一意
-sessions         (id, user_id, expires_at)                 -- 画面のログイン
-mcp_connections  (id, user_id, client_name, scopes, last_used_at, revoked_at)
-databases        (id, slug, name, description, theme json, settings json, design json, -- designは9.3
-                  revision, deleted_at)
-members          (database_id, user_id, role)              -- owner / editor / viewer
-invites          (id, database_id, role, token_hash, created_by,
-                  expires_at, used_by, used_at, revoked_at)
+| 分類 | テーブル |
+| --- | --- |
+| 利用者とログイン | `users`、`sessions`、`login_states`、`mcp_connections` |
+| データベースと参加者 | `databases`、`members`、`invites` |
+| 定義 | `tables`、`fields`、`relation_types` |
+| 中身（正本） | `records`、`relations`、`assets` |
+| 見せ方 | `views`、`databases`の`theme`と`design` |
+| 出典 | `sources`、`source_snapshots`、`citations`、`review_items` |
+| 履歴 | `change_sets`、`changes` |
+| 個人の記録 | `user_notes` |
 
--- 定義
-tables           (id, database_id, key, name, title_template,
-                  autolink_default, position, deleted_at)
-relation_types   (id, database_id, key, from_table_id, to_table_id,
-                  name, inverse_name, from_single, to_single,
-                  ordered, allow_duplicates, deleted_at)
-fields           (id, database_id, table_id, relation_type_id, -- どちらか片方だけ
-                  key, name, description, data_type, required,
-                  config json, position, deleted_at)
-
--- 中身（正本）
-records          (id, database_id, table_id, title, title_reading,
-                  summary, body, props json, value_origins json,
-                  aliases json,                            -- [{name, autolink}]
-                  pins json,                               -- リンクの行き先（6.3）
-                  search_text,                             -- 派生。正規化した検索文
-                  autolink, merged_into, version, deleted_at)
-relations        (id, database_id, relation_type_id, from_record_id,
-                  to_record_id, position, props json,
-                  value_origins json, version, deleted_at)
-assets           (id, database_id, storage_key, mime_type, source_url)
-user_notes       (user_id, record_id, database_id,
-                  rating, dates json, memo)                -- 主キーは(user_id, record_id)
-
--- 出典
-sources          (id, database_id, url, title, trust)      -- 公式 / 一般 / 個人
-source_snapshots (id, source_id, fetched_at, content_hash, fetched_by)
-citations        (id, snapshot_id, change_id, record_id, relation_id,
-                  target_key, quote, value json, verification, adopted)
-review_items     (id, database_id, record_id, relation_id, target_key,
-                  kind, detail json, resolved_at, resolved_by)
-
--- 見せ方
-views            (id, database_id, table_id, name, kind,
-                  config json, position, deleted_at)
-
--- 履歴
-change_sets      (id, database_id, user_id, mcp_connection_id, actor, via, summary,
-                  idempotency_key, reverts_change_set_id, created_at)
-changes          (id, change_set_id, target_type, target_id,
-                  before json, after json)
-```
+別名とリンクの行き先（[6.3](#63-行き先の固定)）は、独立したテーブルにせず`records`のJSON列に持つ。レコードと同じ版と履歴で扱えるようにするため。
 
 ### 5.1 保存形と見える形
 
@@ -226,23 +189,23 @@ changes          (id, change_set_id, target_type, target_id,
 
 ```jsonc
 // 内部の保存形
-{"f_8k2x": 128, "f_p31a": 245, "f_q77z": {"value": "2020-04", "precision": "month"}}
+{"fld_…a": 128, "fld_…b": 245, "fld_…c": {"value": "2020-04", "precision": "month"}}
 // MCPで見える形
-{"bpm": 128, "duration": 245, "released_on": {"value": "2020-04", "precision": "month"}}
+{"bpm": 128, "duration": 245, "released_on": "2020-04"}
 ```
 
 `key`は同じテーブル内で一意とし、変更できる。外部に保存する参照にはIDを使う。
 
 ### 5.2 値の由来
 
-`value_origins`には、属性やフィールドごとに今の値を入れた主体（`human` / `ai` / `import`）と変更IDを持つ。「人の値を守る」判定に毎回使うための控えで、`changes`から再構築できる。`target_key`はフィールドIDか、`title`などの共通属性名を指す。
+`origins`には、属性やフィールドごとに、今の値を入れた主体（`human` / `ai` / `import`）、変更セットのID、根拠にした出典のIDを持つ。「人の値を守る」判定に毎回使う。`citations`の`target_key`は、フィールドIDか、`title`などの共通属性名を指す。
 
 ### 5.3 整合性
 
 - ほぼ全テーブルに`database_id`を持たせ、すべての読み書きを必ずこれで絞る。
 - 両端のテーブルの一致、単一制約、重複、参照先の削除状態は、共通サービスが検証する。
 - データの変更、`changes`の記録、`search_text`の更新は、1回の`batch()`で同時に確定する。
-- 保存時には、元にした`version`を渡す。古ければ保存せず、差分を返す。
+- 編集画面は、元にした`version`を渡して保存する。古ければ保存せず、今の`version`を添えて知らせる。MCPでは`expected_version`として任意で渡せる。
 - リレーションの追加、削除、並べ替えでは、起点側レコードの`version`も進めて競合を検出する。
 - レコードを削除するとつながりも隠れ、復元すると戻る。
 
@@ -334,7 +297,7 @@ changes          (id, change_set_id, target_type, target_id,
 | 空欄に根拠のある新しい値が入る | 反映する |
 | AIの値に根拠がない | 取り込みでは反映しない |
 | 人が入力した値と食い違う | 人の値を保ち、候補として残す |
-| AIや取り込みの値と食い違う | 信頼度の高い出典を採る。同等なら今の値を保ち、候補を残す |
+| AIや取り込みの値と食い違う | 今の値に出典があり、新しい出典の信頼度がそれより高ければ、新しい値を採る。それ以外は今の値を保ち、候補を残す |
 | 出典からデータが消えていた | 削除しない |
 | 合うフィールドがない | 値は反映せず、フィールド追加の候補として返す |
 | 削除、型の変更、大量の削除 | 取り込みでは行わない |
@@ -381,7 +344,7 @@ changes          (id, change_set_id, target_type, target_id,
 1. ページを取得し、出典とスナップショットを記録する。
 2. AIがデータベースの定義と既存レコードを読む。
 3. AIが、値ごとに引用を付けてデータを作る。
-4. サービスが引用の実在、型、範囲、日付の前後関係を検査する。
+4. サービスが引用の実在、型、範囲を検査する。
 5. 既存データと照合し、1つの変更セットとして反映する。
 6. 「ライブ1件、楽曲18件を追加」のように知らせ、［内容を見る］［元に戻す］を付ける。
 
@@ -389,7 +352,7 @@ changes          (id, change_set_id, target_type, target_id,
 
 ### 8.3 MCPツール
 
-題材別のツールは作らない。AIが選びやすいよう数を絞り、まとめて操作できる形にする。名前は実装時に調整してよい。
+題材別のツールは作らない。AIが選びやすいよう数を絞り、まとめて操作できる形にする。画面だけの操作と1回の上限も含めた一覧は[実装の構成](docs/architecture.md#操作の一覧)にある。
 
 | 目的 | ツール | 必要な権限 |
 | --- | --- | --- |
@@ -397,15 +360,16 @@ changes          (id, change_set_id, target_type, target_id,
 | 読む | `search_records`、`get_records`、`query_view`、`match_titles`（曲目などの題名をまとめて照合） | read |
 | 場所 | `search_address`（住所から緯度と経度を探す。編集者以上） | read |
 | 個人の記録 | `get_my_notes`、`write_my_note`（接続した本人のものだけ） | read / write |
-| 書く | `write_records`（レコード、別名、つながり、行き先の固定をまとめて） | write |
+| 書く | `write_records`（レコード、別名、つながり、行き先の固定をまとめて）、`add_image`（画像のコピーを保存） | write |
 | 取り込む | `import_with_sources`（出典と引用つきの登録） | write |
-| 出典 | `list_sources`、`update_source`、`add_citation`（登録済みの値に、後から引用を付ける） | read / write |
+| 出典 | `list_sources`、`update_source`、`add_citation`（登録済みの値に、後から引用を付ける）、`adopt_citation`（採用しなかった値に切り替える） | read / write |
 | 要確認 | `list_review_items`、`resolve_review_items` | read / write |
 | 統合 | `merge_records` | write |
 | 履歴 | `list_changes`、`revert_changes` | read / write |
 | 見せ方 | `update_views`、`get_design`、`update_design`、`preview_page`（[9.3](#93-閲覧画面のカスタマイズ)） | read / write |
-| 定義 | `create_database`、`update_schema`（テーブル、フィールド、選択肢、リレーションの追加と変更） | schema |
+| 定義 | `create_database`、`update_database`（名前、説明、URL、テーマ）、`update_schema`（テーブル、フィールド、選択肢、リレーションの追加と変更） | schema |
 | 削除 | `delete_records`、`delete_schema_items`、`delete_database` | destructive |
+| 復元 | `list_trash`、`restore_items`、`restore_database` | read / write / schema |
 | 入出力 | `export_database`、`import_database` | read / schema |
 
 共通の決まり：
@@ -415,7 +379,7 @@ changes          (id, change_set_id, target_type, target_id,
 - **再実行の安全**：`idempotency_key`が同じなら二重に登録しない。
 - **定義の追加**：`update_schema`は、似た名前の既存フィールドがあれば警告を返す。AIには、既存のものを優先するようツールの説明で伝える。
 - **件数**：読み取りはページングし、書き込みは1回の上限を設ける。
-- **部分失敗**：既定では全体を反映しない。明示した場合だけ、成功分を反映して失敗の理由を返す。
+- **失敗**：1件でも誤りがあれば、その呼び出しの全体を反映しない。取り込みだけは、根拠のない値や合わない値を除いて反映し、除いた理由を返す。
 - **エラー**：対象、理由、直し方を構造化して返す。
 - **結果**：変更セットID、要確認の件数、行き先の決まらない同名リンクを返す。
 
@@ -423,9 +387,10 @@ changes          (id, change_set_id, target_type, target_id,
 
 ### 8.4 機能の対等性
 
-データの構造、内容、ビュー、出典、履歴、入出力について、人の画面とMCPの両方から同じ操作ができ、同じ検査を受ける。例外は次の3つで、画面だけで行う。
+データの構造、内容、ビュー、出典、履歴、入出力について、人の画面とMCPの両方から同じ操作ができ、同じ検査を受ける。例外は次の4つで、画面だけで行う。
 
 - 参加者の招待と権限の変更
+- 管理者の変更
 - MCP接続の許可、範囲の変更、失効
 - 論理削除したデータの完全削除
 
@@ -553,7 +518,7 @@ changes          (id, change_set_id, target_type, target_id,
 | 編集者（editor） | 閲覧者に加え、データ・定義・ビューの編集、取り込み、取り消し |
 | 所有者（owner） | 編集者に加え、招待と役割の変更、データベースの削除、完全削除 |
 
-作った人が所有者になる。所有者は何人でも置ける。最後の1人は、外すことも役割を下げることもできない。招待で渡せるのは編集者と閲覧者だけで、所有者にするのは参加したあとに行う。招待は、1回だけ使える期限つきのリンクで行い、使う前なら取り消せる。リンクのトークンはハッシュだけを保存する。
+作った人が所有者になる。所有者は何人でも置ける。最後の1人は、外すことも役割を下げることもできない。招待で渡せるのは編集者と閲覧者だけで、所有者にするのは参加したあとに行う。招待は、1回だけ使える期限つき（1〜30日、既定は7日）のリンクで行い、使う前なら取り消せる。リンクのトークンはハッシュだけを保存する。
 
 ### 10.2 認証【決定】
 
@@ -564,7 +529,7 @@ changes          (id, change_set_id, target_type, target_id,
 - 本サービスをwagaya-authのconfidential Webアプリとして登録し、サーバー側でOIDC（Authorization Code + PKCE S256、state、nonce、`client_secret_basic`）を行う。
 - IDトークンの署名、issuer、audience、期限、nonceを検証する。
 - 利用者は`(iss, sub)`で識別する。メールアドレスは、最初の管理者を確かめるときだけ使い、保存しない。要求するスコープは`openid`、`profile`、`email`とする。
-- ログイン後は本サービス自身のセッションを発行する。Cookieはhost-only、Secure、HttpOnly、SameSite=Laxとし、書き込みではCSRFも防ぐ。
+- ログイン後は本サービス自身のセッションを発行する。期限は30日。Cookieはhost-only、Secure、HttpOnly、SameSite=Laxとし、書き込みではCSRFも防ぐ。
 
 **MCP**
 
@@ -624,9 +589,9 @@ wagaya-authにログインできることと、本サービスを使えること
 
 - データベースごとに、定義、データ、つながり、リンクの固定、出典、ビュー、画像を1つにまとめて書き出せる（JSON＋画像ファイル）。
 - 書き出した形式には版番号を付け、新しいデータベースとして読み込める。IDは振り直し、内部の参照は保つ。
-- 履歴は任意で含められる。個人の記録は本人の分だけを含める。
+- 履歴、要確認、参加者、ごみ箱の中身、URLの名前は含めない。個人の記録は本人の分だけを含める。
 - CSVはテーブル単位の書き出しと取り込みに使う。
-- 障害や誤操作には、D1のTime Travel（有料プランで30日前まで戻せる）を使う。加えて、D1の書き出しを定期的にR2へ保存する。画像はTime Travelの対象外なので、完全削除までR2から消さない。
+- 障害や誤操作には、D1のTime Travel（有料プランで30日前まで戻せる）を使う。加えて、データベースごとのJSONを毎日R2へ保存し、60日残す。画像はTime Travelの対象外なので、完全削除までR2から消さない。
 - 復元の手順を実際に試す。
 
 ## 12. 構成
@@ -749,8 +714,6 @@ Wikiと閲覧
 | 閲覧画面の自由度 | 部品とテーマの組み合わせ。HTMLやCSSは直接書かせない | 項目が増えても壊れにくく、AI経由で危険なコードが入らない | M5 |
 | 個人の記録 | 入れる。既定は本人だけに表示 | 一般の情報サイトにない価値になる | M6 |
 | 地図を現地で使うか | 小さな地図まで | 聖地巡礼に使うなら、スマートフォンの地図を早める | M6 |
-
-まだ決めていないもの：サービス名、`wagaya.org`へ移すときのホスト名。
 
 ライブの「演奏」のような題材ごとの細かなテーブル構成は、ここでは決めない。題材を作るときに利用者が選ぶ。
 
