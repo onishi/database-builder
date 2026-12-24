@@ -240,36 +240,38 @@ function Controls({ m, set, order, setOrder, setKind }: { setKind: (k: string | 
 
 export function TopPage({ m }: { m: Row }) {
   const db = useDb();
-  const [q, setQ] = useState("");
   const { database } = db.schema;
+  // 先頭に検索の入口を置いたら、いつもの検索と1つにまとめる
+  const find = m.blocks[0]?.type === "search" ? m.blocks[0] : undefined;
   return (
     <main className="read wide">
       <header className="hero">
         <h1>{database.theme.icon && <span>{database.theme.icon} </span>}{database.name}</h1>
         {database.description && <p>{database.description}</p>}
-        <form onSubmit={(e) => (e.preventDefault(), navigate(`${db.base}/search?q=${encodeURIComponent(q)}`))}><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="名前や本文から探す" aria-label="検索" /></form>
+        <Finder targets={[{ kind: "all", label: "すべて" }, ...(find?.targets ?? [])]} />
       </header>
       {db.schema.tables.length === 0 && <p className="empty">まだテーブルがありません。<A href={`${db.base}/edit/schema`}>最初のテーブルを作る</A></p>}
-      {m.blocks.map((x: Row, i: number) => <TopBlock key={i} x={x} />)}
+      {(find ? m.blocks.slice(1) : m.blocks).map((x: Row, i: number) => <TopBlock key={i} x={x} />)}
     </main>
   );
 }
 /** 探す対象を選んでから探す。結果は一覧で開き、条件はURLに残る */
-function Finder({ x }: { x: Row }) {
+function Finder({ targets }: { targets: Row[] }) {
   const db = useDb();
   const [i, setI] = useState(0);
   const [v, setV] = useState("");
-  const t = x.targets[i] ?? x.targets[0];
+  const t = targets[i] ?? targets[0];
   const go = (value: string) => {
+    if (t.kind === "all") return navigate(`${db.base}/search?q=${encodeURIComponent(value)}`);
     const q = new URLSearchParams(t.view ? { v: t.view } : {});
     if (value.trim()) q.set(t.kind === "text" ? "q" : "f", t.kind === "text" ? value.trim() : `${t.field}:${value.trim()}`);
     navigate(`${db.base}/t/${encodeURIComponent(t.table)}${q.size ? `?${q}` : ""}`);
   };
   return <form className="finder" onSubmit={(e) => (e.preventDefault(), go(v))}>
-    {x.targets.length > 1 && <Slide role="group" aria-label="探す対象" className="controls">{x.targets.map((y: Row, j: number) => <button type="button" key={j} aria-pressed={j === i} onClick={() => (setI(j), setV(""))}>{y.label}</button>)}</Slide>}
-    <div className="row">{t.kind === "choice" ? <select aria-label={t.label} value={v} onChange={(e) => setV(e.target.value)}><option value="">すべて</option>{t.options.map((o: Row) => <option key={o.value} value={o.value}>{o.name}</option>)}</select>
+    {targets.length > 1 && <select className="what" aria-label="探す対象" value={i} onChange={(e) => (setI(Number(e.target.value)), setV(""))}>{targets.map((y, j) => <option key={j} value={j}>{y.label}</option>)}</select>}
+    {t.kind === "choice" ? <select aria-label={t.label} value={v} onChange={(e) => setV(e.target.value)}><option value="">すべて</option>{t.options.map((o: Row) => <option key={o.value} value={o.value}>{o.name}</option>)}</select>
       : t.kind === "year" ? <input key={i} aria-label={t.label} inputMode="numeric" pattern="[0-9]{4}" title="4けたの西暦" value={v} onChange={(e) => setV(e.target.value)} placeholder="西暦（例：2019）" />
-      : <input key={i} type="search" aria-label={t.label} maxLength={200} value={v} onChange={(e) => setV(e.target.value)} placeholder={`${t.label}から探す`} />}<button className="primary">探す</button></div></form>;
+      : <input key={i} type="search" aria-label={t.label} maxLength={200} value={v} onChange={(e) => setV(e.target.value)} placeholder={t.kind === "all" ? "名前や本文から探す" : `${t.label}から探す`} />}<button className="primary">探す</button></form>;
 }
 function TopBlock({ x }: { x: Row }) {
   const db = useDb();
@@ -281,7 +283,7 @@ function TopBlock({ x }: { x: Row }) {
       case "text": return <Prose html={x.html} />;
       case "tables": return <nav className="shelf">{x.items.map((y: Row, i: number) => <A key={i} href={menuHref(base, y)}><strong>{y.label}</strong>{y.count !== undefined && <span>{y.count}件</span>}</A>)}</nav>;
       case "view": return <ViewBody m={x} items={x.items} />;
-      case "search": return <Finder x={x} />;
+      case "search": return <Finder targets={x.targets} />;
       case "feature": return <>{x.text && <p>{x.text}</p>}<div className="cards">{x.items.map((y: Row) => <ItemCard key={y.id} x={y} sub={y.sub} />)}</div></>;
       case "recent": return <div className="cards">{x.items.map((y: Row) => <ItemCard key={y.id} x={y} />)}</div>;
       case "ranking": return <ol className="rank">{x.items.map((y: Row) => <li key={y.id}><A href={`${base}/r/${y.id}`}>{y.title}</A><em>{y.count}</em>{x.universe.length ? <Strip all={x.universe} on={(i) => y.on.includes(i)} label={y.title} /> : <span className="meter"><span style={{ width: `${(y.count / max) * 100}%` }} /></span>}</li>)}</ol>;
