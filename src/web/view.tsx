@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { aim, unaim } from "./data";
-import { A, Ext, Img, LoadMore, navigate, op, ownPath, relationsFor, State, tableOf, useAct, useDb, useLoad, useOp, useTyped, when, type Row } from "./lib";
+import { A, Cover, Ext, Img, LoadMore, navigate, op, ownPath, relationsFor, State, tableOf, useAct, useDb, useLoad, useOp, useTyped, when, type Row } from "./lib";
 import { RecordPage, TopPage } from "./page";
 import { pageInput } from "../shared/route";
 
@@ -32,7 +32,7 @@ export function Search({ q }: { q: string }) {
       <h1>検索</h1>
       <form className="find-form" onSubmit={(e) => (e.preventDefault(), t.flush())}><input {...t.input} autoFocus={!q} placeholder="名前や本文から探す" aria-label="検索" /></form>
       {q && <State s={s}><p className="count">{s.data?.total}件</p>
-        {!rs.length ? <p className="empty">「{q}」は見つかりませんでした。</p> : <ul className="results">{rs.map((r) => <li key={r.id}><A href={`${db.base}/r/${r.id}`}>{r.image && <Img of={r.image} lazy />}<span><strong>{r.title}</strong> <span className="chip">{tableOf(db.schema, r.table)?.name}</span>{r.summary && <small>{r.summary}</small>}</span></A></li>)}</ul>}
+        {!rs.length ? <p className="empty">「{q}」は見つかりませんでした。</p> : <ul className="results">{rs.map((r) => <li key={r.id}><A href={`${db.base}/r/${r.id}`}>{r.image && <Cover x={r} />}<span><strong>{r.title}</strong> <span className="chip">{tableOf(db.schema, r.table)?.name}</span>{r.summary && <small>{r.summary}</small>}</span></A></li>)}</ul>}
         {next && <LoadMore next={next} load={async (cursor) => s.addMore(await op("search_records", { ...input, cursor }))} />}</State>}
     </main>
   );
