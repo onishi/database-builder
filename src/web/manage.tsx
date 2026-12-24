@@ -212,7 +212,7 @@ export function SettingsPage() {
   );
 }
 
-const ROLES: Record<string, string> = { owner: "所有者", editor: "編集できる", viewer: "見るだけ" };
+const ROLES: Record<string, string> = { owner: "所有者", editor: "編集者", viewer: "閲覧者" };
 export function Members() {
   const db = useDb();
   const { act, busy } = useAct();
@@ -222,12 +222,19 @@ export function Members() {
   const toast = useToast();
   const owner = db.schema.role === "owner";
   const run = (name: string, input: Row, done: string, after: () => unknown = s.reload) => act(name, { database_id: db.id, ...input }, { done, after });
+  const owners = s.data?.members.filter((m: Row) => m.role === "owner").length;
+  const setRole = (m: Row, role: string) => {
+    if (role === "owner" && !confirm(`${m.name}さんを所有者にしますか？\n\n招待、役割の変更（自分を外すことも含む）、データベースの削除ができるようになります。`)) return;
+    if (m.me && !confirm(`自分の役割を「${ROLES[role]}」に下げますか？\n\n招待や削除はできなくなり、元に戻すにはほかの所有者に頼む必要があります。`)) return;
+    void run("update_member", { user_id: m.id, role }, "役割を変えました", async () => { await s.reload(); if (m.me) await db.reload(); });
+  };
   return (
     <section className="panel"><h2>参加者</h2><State s={s}>
-      <table className="grid"><tbody>{s.data?.members.map((m: Row) => <tr key={m.id}><th scope="row">{m.name}{m.me && "（自分）"}</th><td>{owner && !m.me ? <select aria-label={`${m.name}の役割`} value={m.role} onChange={(e) => run("update_member", { user_id: m.id, role: e.target.value }, "役割を変えました")}><option value="editor">編集できる</option><option value="viewer">見るだけ</option></select> : ROLES[m.role]}</td>
-        <td className="act">{owner && !m.me && <><button onClick={() => confirm(`${m.name}さんに所有者を引き継ぎますか？\n\n自分は「編集できる」参加者になり、招待や削除はできなくなります。`) && run("transfer_owner", { user_id: m.id }, "所有者を引き継ぎました", async () => { await s.reload(); await db.reload(); })}>所有者にする</button> <button className="danger" onClick={() => confirm(`${m.name}さんを参加者から外しますか？`) && run("remove_member", { user_id: m.id }, "参加者から外しました")}>外す</button></>}{m.me && m.role !== "owner" && <button className="danger" onClick={async () => { if (confirm("このデータベースへの参加をやめますか？もう一度見るには、新しい招待が必要です。") && (await run("leave_database", {}, "参加をやめました", () => undefined))) navigate("/"); }}>参加をやめる</button>}</td></tr>)}</tbody></table>
-      {owner && <><h3>招待</h3><p>1回だけ使えるリンクを作り、招待したい人に送ります。Wagaya Auth でログインすると参加できます。</p>
-        <form className="row" onSubmit={async (e) => { e.preventDefault(); const r = await run("create_invite", d, "招待リンクを作りました"); if (r) setUrl(r.url); }}><label>役割 <select value={d.role} onChange={(e) => set({ ...d, role: e.target.value })}><option value="viewer">見るだけ</option><option value="editor">編集できる</option></select></label><label>期限 <select value={d.days} onChange={(e) => set({ ...d, days: Number(e.target.value) })}><option value={1}>1日</option><option value={7}>7日</option><option value={30}>30日</option></select></label><button className="primary" disabled={busy}>招待リンクを作る</button></form>
+      <p className="hint">所有者：編集に加えて、招待、役割の変更、削除ができます。何人でも置けます。編集者：データや構造を変えられます。閲覧者：見ることと、自分の記録だけができます。</p>
+      <table className="grid"><tbody>{s.data?.members.map((m: Row) => { const last = m.role === "owner" && owners === 1; return <tr key={m.id}><th scope="row">{m.name}{m.me && "（自分）"}</th><td>{owner && !last ? <select aria-label={`${m.name}の役割`} value={m.role} onChange={(e) => setRole(m, e.target.value)}>{Object.entries(ROLES).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select> : ROLES[m.role]}</td>
+        <td className="act">{owner && !m.me && <button className="danger" onClick={() => confirm(`${m.name}さんを参加者から外しますか？`) && run("remove_member", { user_id: m.id }, "参加者から外しました")}>外す</button>}{m.me && !last && <button className="danger" onClick={async () => { if (confirm("このデータベースへの参加をやめますか？もう一度見るには、新しい招待が必要です。") && (await run("leave_database", {}, "参加をやめました", () => undefined))) navigate("/"); }}>参加をやめる</button>}</td></tr>; })}</tbody></table>
+      {owner && <><h3>招待</h3><p>1回だけ使えるリンクを作り、招待したい人に送ります。Wagaya Auth でログインすると参加できます。所有者にしたい人は、参加したあとに上の一覧で役割を変えます。</p>
+        <form className="row" onSubmit={async (e) => { e.preventDefault(); const r = await run("create_invite", d, "招待リンクを作りました"); if (r) setUrl(r.url); }}><label>役割 <select value={d.role} onChange={(e) => set({ ...d, role: e.target.value })}><option value="viewer">閲覧者</option><option value="editor">編集者</option></select></label><label>期限 <select value={d.days} onChange={(e) => set({ ...d, days: Number(e.target.value) })}><option value={1}>1日</option><option value={7}>7日</option><option value={30}>30日</option></select></label><button className="primary" disabled={busy}>招待リンクを作る</button></form>
         {url && <div className="copy"><code>{url}</code> <button onClick={() => navigator.clipboard.writeText(url).then(() => toast({ text: "コピーしました" }))}>コピー</button><p className="hint">このリンクは今だけ表示します。リンクを知った人は誰でも参加できるので、本人だけに送ってください。</p></div>}
         {s.data?.invites?.length > 0 && <table className="grid"><tbody>{s.data!.invites.map((i: Row) => <tr key={i.id}><th scope="row">{ROLES[i.role]}</th><td>{when(i.expires_at)}まで</td><td className="act"><button onClick={() => { setUrl(""); void run("revoke_invite", { invite_id: i.id }, "招待を取り消しました"); }}>取り消す</button></td></tr>)}</tbody></table>}</>}
     </State></section>

@@ -137,7 +137,7 @@ async function api(request: Request, env: WorkerEnv, url: URL): Promise<Response
     return new Response(await exportZip(ctx, m[1]), { headers: { "content-type": "application/zip", "content-disposition": `attachment; filename="database-${new Date().toISOString().slice(0, 10)}.zip"`, "cache-control": "no-store" } });
   }
   if (route === "POST /api/import") {
-    if (!user.can_create_database) throw new AppError("forbidden", "データベースを作る権限がありません");
+    if (!user.can_create_database) throw new AppError("forbidden", "データベースを作れるのは管理者だけです");
     return json(await importData(ctx, new Uint8Array(await limited(request, 70_000_000))));
   }
   return json({ error: { code: "not_found", message: "見つかりません" } }, 404);
