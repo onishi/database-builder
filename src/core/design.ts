@@ -47,8 +47,10 @@ export const topBlock = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text"), title, text: z.string().min(1).max(5000).describe("Markdown") }),
   z.object({ type: z.literal("tables"), title }),
   z.object({ type: z.literal("view"), title, view: ref, limit: z.number().int().min(1).max(200).optional() }),
-  z.object({ type: z.literal("recent"), title, view: ref, date: ref.describe("日付のフィールド"), when: z.enum(["past", "future"]).default("past"), limit: z.number().int().min(1).max(50).optional() }),
-  z.object({ type: z.literal("ranking"), title, view: ref, by: ref.describe("件数を数えるリレーション"), date: ref.optional().describe("最近の分だけを数えるとき、つながる相手の日付のフィールド（記事の公開日など）"), days: z.number().int().min(1).max(3650).optional().describe("date を指定したとき、今日までの何日間を数えるか。既定は30"), limit: z.number().int().min(1).max(50).optional(), strip_view: ref.optional().describe("相手の側のビュー。並びの中のどこにつながりがあるかを帯で見せる") }),
+  z.object({ type: z.literal("recent"), title, view: ref, date: ref.describe("日付のフィールド"), when: z.enum(["past", "future"]).default("past"), limit: z.number().int().min(1).max(50).optional(),
+    as: z.enum(["cards", "magazine"]).optional().describe("cards 同じ大きさのカード（既定）、magazine 先頭の1件を大きな画像と短い説明で、残りを横長の画像で見せる（記事やニュース向き）"),
+    with: z.array(ref).max(4).optional().describe("名前に添えるフィールドやリレーション（話し手、媒体など）。日付はいつも出る") }),
+  z.object({ type: z.literal("ranking"), title, view: ref, by: ref.describe("件数を数えるリレーション"), date: ref.optional().describe("最近の分だけを数えるとき、つながる相手の日付のフィールド（記事の公開日など）"), days: z.number().int().min(1).max(3650).optional().describe("date を指定したとき、今日までの何日間を数えるか。既定は30"), limit: z.number().int().min(1).max(50).optional(), compact: z.boolean().optional().describe("小さな順位表にする。続けて置いたものは横に並ぶ"), strip_view: ref.optional().describe("相手の側のビュー。並びの中のどこにつながりがあるかを帯で見せる") }),
   z.object({ type: z.literal("choices"), title, table: ref, field: ref.describe("select のフィールド。選択肢ごとの入口を並べる"), view: ref.optional().describe("開く先のビュー") }),
   z.object({ type: z.literal("search"), title, targets: z.array(z.object({ table: ref, view: ref.optional().describe("結果を開くビュー"), field: ref.optional().describe("date なら年、select なら選択肢、boolean ならどちらかを選んで探す。省略すると言葉で探す"), label: z.string().max(30).optional() })).min(1).max(8) }).describe("探す対象を選べる検索の入口"),
   z.object({ type: z.literal("feature"), title, text: z.string().max(1000).optional().describe("紹介文"), items: z.array(z.object({ record: ref.describe("レコードID"), note: z.string().max(200).optional().describe("ひとこと") })).min(1).max(24) }).describe("レコードを選んで並べる特集の棚"),
@@ -337,7 +339,7 @@ export class Converter {
       o.view = v;
       t = viewOf(this.s, b.view)!.table_id;
     }
-    if (b.type === "recent") { const d = this.field(t!, b.date, "日付", ["date"]); if (!d) return; o.date = d; }
+    if (b.type === "recent") { const d = this.field(t!, b.date, "日付", ["date"]); if (!d) return; o.date = d; if (b.with) o.with = this.list(b.with, (k) => this.any(t!, k)); }
     if (b.type === "ranking") {
       const by = this.step(t!, b.by);
       if (!by) return;
