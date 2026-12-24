@@ -97,6 +97,7 @@ function Block({ x, m, side, reload }: { x: Row; m: Row; side?: boolean; reload:
   const wrap = (title: ReactNode, body: ReactNode, cls = "") => x.fold ? <details className={`block ${cls}`}><summary>{title}</summary>{body}</details> : <section className={`block ${cls}`}>{title && <h2>{title}</h2>}{body}</section>;
   switch (x.type) {
     case "body": return <div className="block"><Prose html={r.html.body} record={r} onPinned={reload} /></div>;
+    case "summary": return wrap(x.title, <p>{r.summary}</p>);
     case "text": return wrap(x.title, <Spoiler on={x.spoiler}>{x.plain !== undefined ? <p>{x.plain}</p> : <Prose html={r.html[x.key]} record={r} onPinned={reload} />}</Spoiler>);
     case "images": return <div className="block pics">{x.cells.map((c: Row) => <Spoiler key={c.key} on={!!c.spoiler}>{c.v.map((i: Row) => <a key={imageRef(i)} href={c.link?.url ?? fileUrl(db.id, imageRef(i))} title={c.link && `${c.link.label}を開く`} target="_blank" rel="noopener noreferrer"><Img of={imageRef(i)} alt={i.alt || r.title} /></a>)}</Spoiler>)}</div>;
     case "fields": return wrap(x.title, <dl>{x.cells.map((c: Row, i: number) => <div key={i}><dt>{c.label}</dt><dd><Cell c={c} /></dd></div>)}</dl>, "facts");
@@ -135,7 +136,7 @@ export function RecordPage({ m, reload, preview }: { m: Row; reload: () => void;
       <p className="crumb"><A href={`${db.base}`}>{db.schema.database.name}</A> › <A href={`${db.base}/t/${encodeURIComponent(m.table.key)}`}>{m.table.name}</A></p>
       <header className={m.color ? "band painted" : ""} style={paint(m.color)}><h1>{r.title}</h1>
         {(r.reading || r.aliases.length > 0) && <p className="alias">{[r.reading, ...r.aliases.map((a: Row) => a.name)].filter(Boolean).join(" ／ ")}</p>}
-        {r.summary && <p className="lead">{r.summary}</p>}
+        {m.lead && r.summary && <p className="lead">{r.summary}</p>}
         {m.header.length > 0 && <p className="heads">{m.header.map((c: Row) => <span key={c.key} title={c.label}><Cell c={{ ...c, colors: undefined }} /></span>)}</p>}</header>
       <div className={m.side.length ? "cols2" : ""}><div className="maincol">{area(m.main)}{m.tabs?.length > 0 && <Tabs tabs={m.tabs} preview={preview} area={(xs) => area(xs)} />}</div>{m.side.length > 0 && <aside className="sidecol">{area(m.side, true)}</aside>}</div>
       <div className="below">{area(m.bottom)}</div>
