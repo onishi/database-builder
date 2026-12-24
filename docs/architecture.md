@@ -23,6 +23,7 @@ flowchart LR
 | `src/core/schema.ts`、`fieldtypes.ts`、`titles.ts` | 定義の変更、型ごとの検証と変換、タイトルの自動生成 |
 | `src/core/records.ts` | レコードとつながりの読み書き、検索、絞り込み、統合、バックリンク |
 | `src/core/import.ts`、`fetch.ts` | 出典つきの取り込み、安全なURL取得と引用の照合 |
+| `src/core/fill.ts` | URL先の`og:image`から画像の項目を埋める |
 | `src/core/history.ts`、`purge.ts`、`portable.ts` | 履歴と取り消し、完全削除、書き出しと読み込み |
 | `src/core/design.ts`、`page.ts`、`compare.ts` | 見せ方の設定、閲覧ページの組み立て、並びの比較 |
 | `src/core/members.ts`、`notes.ts`、`table.ts` | 参加者と招待、個人の記録、表としての読み書き |
@@ -52,7 +53,7 @@ flowchart LR
 | 範囲 | 操作 |
 | --- | --- |
 | `read` | `list_databases`、`get_schema`、`search_records`、`query_view`、`get_records`、`match_titles`、`list_trash`、`get_my_notes`、`list_sources`、`list_review_items`、`get_design`、`preview_page`、`list_changes`、`export_database`、`search_address`（編集者以上） |
-| `write` | `write_records`、`merge_records`、`restore_items`、`import_with_sources`、`adopt_citation`、`add_citation`、`update_source`、`resolve_review_items`、`add_image`、`update_views`、`update_design`、`revert_changes`、`write_my_note`（閲覧者も可） |
+| `write` | `write_records`、`merge_records`、`restore_items`、`import_with_sources`、`adopt_citation`、`add_citation`、`update_source`、`resolve_review_items`、`add_image`、`fill_from_url`、`update_views`、`update_design`、`revert_changes`、`write_my_note`（閲覧者も可） |
 | `schema` | `create_database`と`import_database`（管理者だけ）、`update_database`（URLの名前は所有者だけ）、`update_schema`、`restore_database`（所有者だけ） |
 | `destructive` | `delete_records`、`delete_schema_items`、`delete_database`（所有者だけ） |
 
@@ -82,6 +83,7 @@ flowchart LR
 | 書き出しのZIP | 画像の合計60MB |
 | 読み込むファイル | 70MB |
 | MCPの`export_database` | JSONで約80万文字。超えるときは画面から書き出す |
+| `fill_from_url` | 15件。20秒を過ぎたら新しいページは開かない |
 | 取り込むページの取得 | 4MB、12秒、リダイレクト5回 |
 
 ## HTTPの経路

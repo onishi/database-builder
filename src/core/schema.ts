@@ -14,7 +14,7 @@ const fieldDef = z.object({
   type: z.enum(FIELD_TYPES),
   description: z.string().max(500).optional(),
   required: z.boolean().optional().describe("保存は止めず、未入力の一覧に出す"),
-  config: z.record(z.string(), z.any()).optional().describe("select: {options:[名前...], multiple}、number: {integer,unit,min,max}、text/url: {unique}、image: {multiple}（値は https:// の画像URLか add_image のID）、共通: {spoiler}"),
+  config: z.record(z.string(), z.any()).optional().describe("select: {options:[名前...], multiple}、number: {integer,unit,min,max}、text/url: {unique}、image: {multiple, fill_from}（値は https:// の画像URLか add_image のID。fill_from に同じテーブルの url 型の項目の key を入れると、そのページの og:image を fill_from_url で登録できる。null でやめる）、共通: {spoiler}"),
 });
 
 export const schemaOperation = z.discriminatedUnion("op", [
@@ -229,6 +229,13 @@ export async function applySchema(tx: Tx, ops: SchemaOperation[]): Promise<Row[]
       out.push({ op: o.op });
     }
   }
+  // 画像の取得元も、すべての定義を足し終えてからIDにする
+  for (const f of active(s.fields).filter((f) => f.config.fill_from)) {
+    const from = f.table_id && findField(s, f.table_id, f.config.fill_from);
+    if (from && from.type === "url") f.config = { ...f.config, fill_from: from.id };
+    else if (tx.typeOf(f.config.fill_from) === "field") tx.warnings.push({ kind: "fill_from", message: `「${f.name}」の取得元の項目が使えなくなっているため、URLからは埋められません` });
+    else throw invalid(`「${f.name}」の fill_from には、同じテーブルにある url 型の項目の key を指定してください`);
+  }
   // テンプレートの {名前} が実在するかは、すべての定義を足し終えてから確かめる
   for (const t of active(s.tables as any[]).filter((t) => t.title_template)) {
     for (const m of t.title_template.matchAll(/\{([^{}]+)\}/g)) {
@@ -251,7 +258,7 @@ export function deleteSchemaItems(tx: Tx, ids: string[]): Row[] {
 }
 
 export function presentSchema(s: Schema, counts: Record<string, number> = {}): Row {
-  const field = (f: FieldDef) => ({ id: f.id, key: f.key, name: f.name, type: f.type, ...(f.description && { description: f.description }), required: !!f.required, config: f.config });
+  const field = (f: FieldDef) => ({ id: f.id, key: f.key, name: f.name, type: f.type, ...(f.description && { description: f.description }), required: !!f.required, config: f.config.fill_from ? { ...f.config, fill_from: active(s.fields).find((x) => x.id === f.config.fill_from)?.key } : f.config });
   const flags = (r: Row) => Object.fromEntries(["to_single", "from_single", "ordered", "allow_duplicates", "required"].map((k) => [k, !!r[k]]));
   const tables = active(s.tables as any[]);
   const keyOf = Object.fromEntries(tables.map((t) => [t.id, t.key]));

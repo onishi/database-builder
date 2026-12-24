@@ -40,6 +40,7 @@ erDiagram
     change_sets ||--o{ changes : ""
     users ||--o{ user_notes : ""
     records ||--o{ user_notes : ""
+    records ||--o{ page_fetches : ""
 ```
 
 ## 共通の決まり
@@ -110,6 +111,7 @@ erDiagram
 | `source_snapshots` | `id`, `source_id`, `fetched_at`, `content_hash?`, `fetched_by`, `error?` | 取得ごとに1行。ページの本文は持たない。`fetched_by`は経路（`web` / `mcp`） |
 | `citations` | `id`, `database_id`, `source_id`, `snapshot_id`, `change_set_id`, `record_id?`, `relation_id?`, `target_key`, `quote`, `value?`, `verification`, `adopted`, `created_at` | `target_key`はフィールドID、`title`などの共通属性、つながり自体なら`_`。`verification`は`verified` / `unverified` / `mismatch` |
 | `review_items` | `id`, `database_id`, `record_id?`, `relation_id?`, `target_key?`, `kind`, `detail`, `change_set_id?`, `created_at`, `resolved_at?`, `resolved_by?` | `kind`は`maybe_duplicate` / `name_only` / `unverified` / `value_conflict` / `field_candidate`。未入力の必須項目は保存せず、一覧を開いたときに調べる |
+| `page_fetches` | `record_id`, `field_id`, `database_id`, `url`, `status`, `error?`, `fetched_at` | 主キーは`(record_id, field_id)`。`status`は`found` / `blocked` / `none` / `refused` / `failed`。URL先から画像を埋めた最後の結果。履歴と書き出しの対象外 |
 
 ### 履歴
 
@@ -138,6 +140,7 @@ erDiagram
 | `change_sets` | `(database_id, created_at)`、一意 `(user_id, idempotency_key)`（キーがある行だけ） |
 | `changes` | `(change_set_id)`、`(target_id)` |
 | `user_notes` | `(database_id, user_id)`、`(record_id)` |
+| `page_fetches` | `(database_id)` |
 
 フィールドごとの索引はない。絞り込みと並べ替えは`json_extract(props, …)`、検索は`instr(search_text, …)`で行う。
 
@@ -158,7 +161,7 @@ erDiagram
 | `boolean` | `true` / `false` | `true_label`、`false_label` |
 | `select` | 選択肢IDの配列。1つだけ選ぶ設定でも配列 | `options`（`[{"id": "opt_…", "name": "…"}]`）、`multiple` |
 | `url` | 文字列 | `unique` |
-| `image` | `[{"asset": "ast_…", "alt": ""}]`、または`[{"url": "https://…", "alt": ""}]` | `multiple` |
+| `image` | `[{"asset": "ast_…", "alt": ""}]`、または`[{"url": "https://…", "alt": ""}]` | `multiple`、`fill_from`（取得元の`url`型のフィールドID） |
 | `location` | `{"lat": 34.9949, "lng": 135.785, "address": "…"}`。`address`は省略できる | — |
 
 どの型にも`spoiler`（ネタバレ扱い）を付けられる。型ごとの検証と変換は`src/core/fieldtypes.ts`にある。
@@ -244,5 +247,6 @@ erDiagram
 | `0002_design.sql` | `databases.design` |
 | `0003_sharing.sql` | `invites`、`user_notes` |
 | `0004_slug.sql` | `databases.slug` |
+| `0005_page_fetches.sql` | `page_fetches` |
 
 列を足すときは、マイグレーションのほかに次も直す：`src/core/tx.ts`の`ENTITIES`（履歴と取り消し）、`src/core/portable.ts`の`TABLES`（書き出し）、`src/core/purge.ts`（完全削除）、この文書。
