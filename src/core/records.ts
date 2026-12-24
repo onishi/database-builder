@@ -3,7 +3,7 @@ import { dbPath, AppError, invalid, newId, notFound, type Ctx, type Row } from "
 import { isEmpty, TYPES, type FieldDef } from "./fieldtypes";
 import { activeRelations, fieldsOf, findField, findRelation, findTable } from "./schema";
 import { fixTitles } from "./titles";
-import { active, loadSchema, parseRow, same, setPath, type Schema, type Tx } from "./tx";
+import { active, loadSchema, parseRow, same, searchTextOf, setPath, type Schema, type Tx } from "./tx";
 import { Dictionary, pinnedManually, renderMarkdown, type DictRow, type Pin } from "../shared/links";
 import { normalize } from "../shared/text";
 
@@ -454,24 +454,39 @@ export const sortInput = z.object({ field: z.string().describe("フィールドk
 
 /** 一覧に使う列。本文と検索用の文章は大きいので読まない */
 const LIGHT = "r.id, r.table_id, r.title, r.reading, r.summary, r.props, r.updated_at";
-export async function listRecords(
-  db: D1Database, s: Schema,
-  q: { table?: string; query?: string; filters?: z.infer<typeof filterInput>[]; sort?: { field: string; dir?: "asc" | "desc" }[]; limit: number; offset: number; light?: boolean },
-): Promise<{ rows: Row[]; total: number }> {
+interface Find { table?: string; query?: string; filters?: z.infer<typeof filterInput>[]; /** 伏せている値だけに当たるものを除く。読む画面では、件数からも中身を推測できないようにする */ safe?: boolean }
+const fieldExpr = (f: FieldDef) => `json_extract(r.props, '$."${f.id}"${TYPES[f.type].sortPath ?? ""}')`;
+const findTerms = (q: Find) => normalize(q.query ?? "").split(" ").filter(Boolean).slice(0, 8);
+
+/** 検索語がネタバレ扱いの値だけに当たっているレコード */
+async function spoiled(db: D1Database, s: Schema, table: Row | undefined, terms: string[]): Promise<string[]> {
+  const secret = active(s.fields).filter((f) => f.config.spoiler && (table ? f.table_id === table.id : true) && active(s.tables as any[]).some((t) => t.id === f.table_id));
+  if (!terms.length || !secret.length) return [];
+  const { results } = await db.prepare(
+    `SELECT * FROM records r WHERE r.database_id = ? AND r.deleted_at IS NULL AND r.table_id IN (SELECT value FROM json_each(?)) AND ${terms.map(() => "instr(r.search_text, ?) > 0").join(" AND ")} AND EXISTS (SELECT 1 FROM json_each(r.props) j WHERE j.key IN (SELECT value FROM json_each(?)))`,
+  ).bind(s.database.id, JSON.stringify([...new Set(secret.map((f) => f.table_id))]), ...terms, JSON.stringify(secret.map((f) => f.id))).all<Row>();
+  const open = { ...s, fields: s.fields.filter((f) => !f.config.spoiler) } as Schema;
+  return results.filter((r) => { const text = searchTextOf(open, parseRow("record", r)); return !terms.every((t) => text.includes(t)); }).map((r) => r.id as string);
+}
+
+/** 絞り込みの条件をSQLにする */
+async function conditions(db: D1Database, s: Schema, q: Find): Promise<{ table?: Row; where: string; binds: unknown[] }> {
   const table = q.table ? findTable(s, q.table) : undefined;
   const where = ["r.database_id = ?", "r.deleted_at IS NULL"];
   const binds: unknown[] = [s.database.id];
   if (table) (where.push("r.table_id = ?"), binds.push(table.id));
   else (where.push("r.table_id IN (SELECT value FROM json_each(?))"), binds.push(JSON.stringify(active(s.tables as any[]).map((t) => t.id))));
-  const terms = normalize(q.query ?? "").split(" ").filter(Boolean).slice(0, 8);
+  const terms = findTerms(q);
   for (const t of terms) (where.push("instr(r.search_text, ?) > 0"), binds.push(t));
+  const hide = q.safe ? await spoiled(db, s, table, terms) : [];
+  if (hide.length) (where.push("r.id NOT IN (SELECT value FROM json_each(?))"), binds.push(JSON.stringify(hide)));
 
   // 列名と式は定義から組み立て、利用者の文字列をSQLに入れない
   const need = (k: string): FieldDef => {
     if (!table) throw invalid("フィールドでの絞り込みと並べ替えには table が必要です");
     return fieldOrThrow(s, table.id, k);
   };
-  const expr = (f: FieldDef) => `json_extract(r.props, '$."${f.id}"${TYPES[f.type].sortPath ?? ""}')`;
+  const expr = fieldExpr;
   const CMP: Record<string, string> = { eq: "=", gt: ">", gte: ">=", lt: "<", lte: "<=" };
   for (const f of q.filters ?? []) {
     if (["title", "updated_at", "created_at"].includes(f.field)) {
@@ -515,6 +530,31 @@ export async function listRecords(
       else throw invalid(`${fd.name} に ${f.op} は使えません`);
     }
   }
+  return { table, where: where.join(" AND "), binds };
+}
+
+/** 選択肢ごとの件数。日付は年ごと。reqs の1つずつに、それぞれの条件を当てる */
+export async function countBy(db: D1Database, s: Schema, reqs: { field: FieldDef; q: Find }[]): Promise<Map<string, number>[]> {
+  if (!reqs.length) return [];
+  const stmts = await Promise.all(reqs.map(async ({ field: f, q }) => {
+    const c = await conditions(db, s, q);
+    const [v, from] = f.type === "select" ? ["j.value", `, json_each(r.props, '$."${f.id}"') j`] : [f.type === "date" ? `substr(${fieldExpr(f)}, 1, 4)` : fieldExpr(f), ""];
+    return db.prepare(`SELECT ${v} AS v, count(DISTINCT r.id) AS n FROM records r${from} WHERE ${c.where} AND ${v} IS NOT NULL GROUP BY 1`).bind(...c.binds);
+  }));
+  return (await db.batch<{ v: string | number; n: number }>(stmts)).map((x) => new Map(x.results.map((r) => [String(r.v), r.n])));
+}
+
+export async function listRecords(
+  db: D1Database, s: Schema,
+  q: Find & { sort?: { field: string; dir?: "asc" | "desc" }[]; limit: number; offset: number; light?: boolean },
+): Promise<{ rows: Row[]; total: number }> {
+  const { table, where: w, binds } = await conditions(db, s, q);
+  const terms = findTerms(q);
+  const need = (k: string): FieldDef => {
+    if (!table) throw invalid("フィールドでの絞り込みと並べ替えには table が必要です");
+    return fieldOrThrow(s, table.id, k);
+  };
+  const expr = fieldExpr;
   const order: string[] = [];
   const orderBinds: unknown[] = [];
   for (const o of q.sort ?? []) {
@@ -542,7 +582,6 @@ export async function listRecords(
     orderBinds.push(terms.join(" "), terms[0]);
   }
   order.push("CASE WHEN r.reading <> '' THEN r.reading ELSE r.title END", "r.id");
-  const w = where.join(" AND ");
   const [rows, total] = await db.batch<Row>([
     db.prepare(`SELECT ${q.light ? LIGHT : "r.*"} FROM records r WHERE ${w} ORDER BY ${order.join(", ")} LIMIT ? OFFSET ?`).bind(...binds, ...orderBinds, q.limit, q.offset),
     db.prepare(`SELECT count(*) AS n FROM records r WHERE ${w}`).bind(...binds),

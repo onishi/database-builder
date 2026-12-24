@@ -157,11 +157,12 @@ op({
 const listShape = {
   database_id, table: z.string().optional().describe("テーブルの key か名前。省略すると全テーブル"), query: z.string().max(200).optional().describe("空白区切りの部分一致（AND）"),
   filters: z.array(filterInput).max(20).optional(), sort: z.array(sortInput).max(5).optional(), limit: z.number().int().min(1).max(200).default(50), cursor: z.string().optional().describe("前回の next_cursor"),
+  hide_spoilers: z.boolean().optional().describe("検索語が、ネタバレ扱いの項目だけに当たったものを除く"),
 };
 async function list(ctx: Ctx, i: Row): Promise<Row> {
   const s = await loadSchema(ctx.env.DB, i.database_id);
   const offset = Math.max(0, Number(i.cursor ?? 0) || 0);
-  const { rows, total } = await listRecords(ctx.env.DB, s, { ...(i as any), offset });
+  const { rows, total } = await listRecords(ctx.env.DB, s, { ...(i as any), offset, safe: i.hide_spoilers });
   return { total, records: await presentRecords(ctx.env.DB, s, rows, { origin: ctx.env.APP_ORIGIN, links: true }), ...(offset + rows.length < total ? { next_cursor: String(offset + rows.length) } : {}) };
 }
 op({ name: "search_records", title: "レコードを探す", scope: "read", shape: listShape, description: "名前、別名、本文、値で検索し、絞り込みと並べ替えをする。新しく登録する前に、既にないかをこれで確かめる。本文は get_records で読む。", run: list });
@@ -381,12 +382,13 @@ async function checkView(t: Tx, row: Row): Promise<void> {
   const { total } = await listRecords(t.db, t.schema, { table: row.table_id, filters: c.filters, sort: c.sort, limit: 1, offset: 0, light: true });
   if (!total) warn("条件に合うレコードがありません");
   if (row.kind === "shelf" && !c.size) warn("size を指定すると、件数や数値で背の高さが変わります");
+  if (row.kind === "list" && !fieldsOf(t.schema, row.table_id).some((f) => f.type === "image")) warn("このテーブルには画像の項目がないため、文字だけの行になります");
   if (["shelf", "rows", "tiles"].includes(row.kind) && !t.schema.database.design[`page.${row.table_id}`]?.color) warn("update_design の pages で color を指定すると、色分けできます");
 }
 op({
   name: "update_views", title: "ビューを変える", scope: "write", description: "テーブルの一覧の見せ方を追加・変更・削除する。データは変わらない。config を渡すと丸ごと置き換わる。\n" +
-    "・table 表、card カード、shelf 背表紙の棚（size で高さ）、rows 見出しやレコードごとの行に札を並べる、tiles 札、timeline 年表（group_by で時代、time で時期）。\n" +
-    "・sort と counts にはリレーションも使え、つながりの件数になる。・controls で、読む人が押せる絞り込みと並び順を置ける。\n" +
+    "・table 表（density で行の密度）、card 画像のカード（ratio で縦横比）、list 小さな画像つきの行、shelf 背表紙の棚（size で高さ）、rows 見出しやレコードごとの行に札を並べる、tiles 札、timeline 年表（group_by で時代、time で時期）。\n" +
+    "・sort と counts にはリレーションも使え、つながりの件数になる。・controls で、読む人が押せる絞り込み、並び順、形の切り替えを置ける。\n" +
     "・色分け、メニュー、トップ、詳細ページは update_design で変える。結果は preview_page で確かめる。",
   shape: { ...write, save: z.array(z.object({ id: z.string().optional(), table: z.string().optional(), name: z.string().trim().min(1).max(60).optional(), kind: z.enum(VIEW_KINDS).optional(), config: viewConfig.optional() })).max(30).optional(), delete_ids: z.array(z.string()).max(30).optional(), order: z.array(z.string()).max(200).optional().describe("ビューのIDを並べたい順に。各テーブルの先頭が、一覧を開いたときの最初の形になる") },
   run: (ctx, i) => tx(ctx, i, "見せ方を変更", async (t) => {
@@ -469,7 +471,7 @@ op({
     for (const p of i.pages ?? []) {
       const table = findTable(t.schema, p.table);
       const page: Row = d[`page.${table.id}`] ?? {};
-      for (const b of [...(page.main ?? []), ...(page.side ?? []), ...(page.bottom ?? [])]) for (const x of b.path ?? []) if (!used.has(x.split(":")[0])) t.warnings.push({ kind: "empty", message: `「${table.name}」の部品「${b.title ?? "links"}」は、つながりがまだ1件もないため表示されません` });
+      for (const b of [...(page.main ?? []), ...(page.side ?? []), ...(page.bottom ?? []), ...(page.tabs ?? []).flatMap((x: Row) => x.blocks)]) for (const x of b.path ?? []) if (!used.has(x.split(":")[0])) t.warnings.push({ kind: "empty", message: `「${table.name}」の部品「${b.title ?? "links"}」は、つながりがまだ1件もないため表示されません` });
     }
     if (i.top) for (const b of (await topPage(t.db, t.schema)).blocks) if (b.items && !b.items.length) t.warnings.push({ kind: "empty", message: `トップの「${b.title ?? b.type}」は、当てはまるものがなく空になります` });
     return { updated: Object.keys(designInput).filter((k) => (i as Row)[k] !== undefined), url: await dbUrl(ctx, i.database_id) };
@@ -510,7 +512,7 @@ op({
 op({
   name: "load_page", title: "画面の読み込み", scope: "read", webOnly: true, early: true, description: "",
   shape: {
-    ...pageShape, query: z.string().max(200).optional(), choose: z.record(z.string(), z.string()).optional(), order: z.number().int().min(0).optional(), sort: z.array(sortInput).max(3).optional(), cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional(),
+    ...pageShape, kind: z.string().max(20).optional(), query: z.string().max(200).optional(), choose: z.record(z.string(), z.string()).optional(), order: z.number().int().min(0).optional(), sort: z.array(sortInput).max(3).optional(), cursor: z.string().optional(), limit: z.number().int().min(1).max(200).optional(),
     draft: z.object({ design: z.object(designInput).optional(), view: z.object({ name: z.string().optional(), kind: z.enum(VIEW_KINDS), config: viewConfig }).optional() }).optional(),
   },
   run: pageModel,

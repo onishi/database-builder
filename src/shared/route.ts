@@ -8,7 +8,7 @@ export function pageInput(database_id: string, [a, b]: string[], q: URLSearchPar
   const s = /^(.+):(asc|desc)$/.exec(q.get("s") ?? "");
   const o = q.get("o");
   return {
-    database_id, page: "view", table: b, view: q.get("v") ?? undefined, query: q.get("q")?.trim().slice(0, 200) || undefined,
+    database_id, page: "view", table: b, view: q.get("v") ?? undefined, kind: q.get("k")?.slice(0, 20) || undefined, query: q.get("q")?.trim().slice(0, 200) || undefined,
     choose: Object.fromEntries(q.getAll("f").map((x) => [x.slice(0, x.indexOf(":")), x.slice(x.indexOf(":") + 1)])),
     order: o && /^\d{1,2}$/.test(o) ? Number(o) : undefined, sort: s ? [{ field: s[1], dir: s[2] }] : undefined,
   };

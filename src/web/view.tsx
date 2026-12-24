@@ -23,7 +23,7 @@ export function Pager({ load, render, deps }: { load: (cursor?: string) => Promi
 export function Search({ q }: { q: string }) {
   const db = useDb();
   const t = useTyped(q, (v) => navigate(`${db.base}/search${v ? `?q=${encodeURIComponent(v)}` : ""}`, true));
-  const input = { database_id: db.id, query: q };
+  const input = { database_id: db.id, query: q, hide_spoilers: true };
   const s = useOp("search_records", q ? input : null, { hold: q ? "search" : "" });
   const rs: Row[] = [...(s.data?.records ?? []), ...s.more.flatMap((m) => m.records)];
   const next = (s.more.at(-1) ?? s.data)?.next_cursor;
