@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type ChangeEvent, type HTMLAttributes, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
+import { dbRoute } from "../shared/route";
 import { aim, ApiError, arrived, call, freshState, load, op, origins, unaim, useOp, type Loaded, type Row } from "./data";
 export { ApiError, call, load, op, useOp, type Loaded, type Row };
 
@@ -21,6 +22,7 @@ export function usePath(): URL {
     const f = () => set(location.href);
     addEventListener("popstate", f);
     addEventListener("nav", f);
+    f(); // 最初の表示の中でURLが直されていたら（前の形や、IDで開いたとき）、それに合わせる
     return () => (removeEventListener("popstate", f), removeEventListener("nav", f));
   }, []);
   return new URL(href);
@@ -38,7 +40,7 @@ export const clearUnsaved = () => (blocker = null);
 /** このサービスのページを指すURLなら、そのパス。外部なら null */
 export const ownPath = (url: string): string | null => {
   const u = URL.parse(url, location.origin);
-  return u && origins.has(u.origin) && u.pathname.startsWith("/d/") ? u.pathname + u.search + u.hash : null;
+  return u && origins.has(u.origin) && dbRoute(u.pathname) ? u.pathname + u.search + u.hash : null;
 };
 /** 登録されたURLへのリンク。外部なら新しいタブで開く（印は style.css が a[target=_blank] に付ける） */
 export function Ext({ href, children }: { href: string; children: ReactNode }) {
@@ -196,7 +198,7 @@ export function useTyped(value: string, commit: (v: string) => void) {
 
 // ---------------------------------------------------------------- データベースの文脈
 
-export interface Db { id: string; /** /d/lisa のような、このデータベースのURL */ base: string; schema: Row; reload: () => Promise<void> }
+export interface Db { id: string; /** /lisa のような、このデータベースのURL */ base: string; schema: Row; reload: () => Promise<void> }
 export const DbCtx = createContext<Db>(null as unknown as Db);
 export const useDb = () => useContext(DbCtx);
 export const tableOf = (s: Row, k?: string): Row | undefined => s.tables.find((t: Row) => t.key === k || t.id === k);

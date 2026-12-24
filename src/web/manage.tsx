@@ -204,7 +204,7 @@ export function SettingsPage() {
     <div><h1>設定</h1>
       <form className="panel" onSubmit={(e) => (e.preventDefault(), void act("update_database", { database_id: db.id, name: d.name, description: d.description, ...(owner ? { slug: d.slug.trim() || null } : {}) }, { done: "設定を保存しました", after: db.reload }))}>
         <Text label="名前" required v={d.name} set={(name) => set({ ...d, name })} /><Text label="説明" v={d.description} set={(description) => set({ ...d, description })} />
-        {owner && <><Text label="URLの名前（半角の英小文字、数字、ハイフン。例：lisa）" v={d.slug} set={(slug) => set({ ...d, slug })} /><p className="hint">{location.origin}/d/{d.slug.trim().toLowerCase() || db.id}　変えると、前の名前のURLでは開けなくなります。IDのURLはずっと使えます。</p></>}
+        {owner && <><Text label="URLの名前（半角の英小文字、数字、ハイフン。例：lisa）" v={d.slug} set={(slug) => set({ ...d, slug })} /><p className="hint">{location.origin}/{d.slug.trim().toLowerCase() || db.id}　変えると、前の名前のURLでは開けなくなります。IDのURLはずっと使えます。</p></>}
         <p className="hint">色、書体、アイコンは「<A href={`${db.base}/edit/design`}>見せ方</A>」で変えます。</p>
         <footer><button className="primary" disabled={busy}>保存</button></footer></form>
       <Members />

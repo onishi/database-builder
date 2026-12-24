@@ -109,11 +109,11 @@ flowchart LR
 | --- | --- |
 | `/` | データベースの一覧 |
 | `/account`、`/admins` | AIの接続、管理者 |
-| `/d/<名前かID>` | トップ |
-| `/d/…/t/<テーブル>` | 一覧。`v`ビュー、`k`形、`q`検索語、`f`絞り込み、`o`と`s`並び順 |
-| `/d/…/r/<レコードID>` | 詳細。`tab`で選んだタブ |
-| `/d/…/search`、`/notes`、`/members` | 検索、自分の記録、参加者 |
-| `/d/…/edit/…` | 編集。`t/<テーブル>`、`r/<ID>`、`new/<テーブル>`、`schema`、`design`、`views`、`review`、`sources`、`history`、`trash`、`settings` |
+| `/<名前かID>` | トップ。以前の形の`/d/<名前かID>`も受け、今の形に直す |
+| `/…/t/<テーブル>` | 一覧。`v`ビュー、`k`形、`q`検索語、`f`絞り込み、`o`と`s`並び順 |
+| `/…/r/<レコードID>` | 詳細。`tab`で選んだタブ |
+| `/…/search`、`/notes`、`/members` | 検索、自分の記録、参加者 |
+| `/…/edit/…` | 編集。`t/<テーブル>`、`r/<ID>`、`new/<テーブル>`、`schema`、`design`、`views`、`review`、`sources`、`history`、`trash`、`settings` |
 
 ## 設定値
 

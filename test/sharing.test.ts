@@ -150,7 +150,7 @@ describe("招待と役割", () => {
     const h = await session(x.user.id);
     expect((await req(path, { method: "POST", headers: { ...h, origin: "https://evil.example" } })).status).toBe(403);
     const ok = await req(path, { method: "POST", headers: h });
-    expect([ok.status, ok.headers.get("location")]).toEqual([302, `/d/${db}`]);
+    expect([ok.status, ok.headers.get("location")]).toEqual([302, `/${db}`]);
     expect((await run(x, "get_schema", { database_id: db })).role).toBe("editor");
     expect((await req(path, { method: "POST", headers: h })).status).toBe(410);
     expect((await req(`/invite/${"0".repeat(64)}`)).status).toBe(410);

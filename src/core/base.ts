@@ -1,3 +1,5 @@
+import { SLUG } from "../shared/route";
+
 export type Scope = "read" | "write" | "schema" | "destructive";
 export type Role = "owner" | "editor" | "viewer";
 export type Row = Record<string, any>;
@@ -62,9 +64,7 @@ export async function sha256(s: string | ArrayBuffer): Promise<string> {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** URLに使う短い名前。IDは「db_」で始まり「_」を含むので、混ざらない */
-export const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
-export const dbPath = (d: Row): string => `/d/${d.slug ?? d.id}`;
+export const dbPath = (d: Row): string => `/${d.slug ?? d.id}`;
 /** 短い名前で指定されたデータベースのID。見つからなければ、参加していないときと同じく「見つかりません」になる */
 export async function databaseId(db: D1Database, ref: string): Promise<string> {
   return SLUG.test(ref) ? ((await db.prepare("SELECT id FROM databases WHERE slug = ?").bind(ref).first<{ id: string }>())?.id ?? ref) : ref;

@@ -135,7 +135,7 @@ const badInvite = () => page("この招待は使えません", "<p>期限が切�
 async function joinWith(env: Env, inviteId: string, who: Identity): Promise<Response> {
   try {
     const r = await useInvite(env.DB, inviteId, who);
-    return startSession(env, (await userById(env, r.user_id))!, `/d/${r.database_id}`);
+    return startSession(env, (await userById(env, r.user_id))!, `/${r.database_id}`);
   } catch (e) {
     if (e instanceof AppError) return badInvite();
     throw e;
@@ -155,7 +155,7 @@ export async function invite(env: Env, request: Request, token: string): Promise
   if (user) {
     try {
       const r = await useInvite(env.DB, inv.id, user);
-      return redirect(`/d/${r.database_id}`);
+      return redirect(`/${r.database_id}`);
     } catch (e) {
       if (e instanceof AppError) return badInvite();
       throw e;

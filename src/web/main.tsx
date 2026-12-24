@@ -4,7 +4,7 @@ import "./style.css";
 import { keepScroll, origins, slugs, takeBoot } from "./data";
 import { A, call, DbCtx, navigate, op, Skeleton, Slide, State, Toasts, useAct, useLoad, useOp, usePath, useToast, when, type Row } from "./lib";
 import { NotesPage } from "./note";
-import { splitPath } from "../shared/route";
+import { dbRoute, splitPath } from "../shared/route";
 import { menuHref, TableView } from "./page";
 import { RecordView, Search, Top } from "./view";
 
@@ -25,11 +25,11 @@ function Home({ me }: { me: Row }) {
   return (
     <main className="read"><div className="bar"><h1>データベース</h1>{me.user.is_owner && <A className="btn" href="/admins">管理者</A>}<A className="btn" href="/account">AIの接続</A></div>
       <State s={s}>
-        <nav className="shelf big">{s.data?.databases.map((d: Row) => <A key={d.id} href={`/d/${d.slug ?? d.id}`} style={{ ["--accent" as string]: d.theme.accent }}><strong>{d.theme.icon} {d.name}</strong><small>{d.description}</small><span>{d.record_count}件</span></A>)}</nav>
+        <nav className="shelf big">{s.data?.databases.map((d: Row) => <A key={d.id} href={`/${d.slug ?? d.id}`} style={{ ["--accent" as string]: d.theme.accent }}><strong>{d.theme.icon} {d.name}</strong><small>{d.description}</small><span>{d.record_count}件</span></A>)}</nav>
         {!s.data?.databases.length && !s.data?.can_create && <p className="empty">参加しているデータベースはありません。</p>}
-        {s.data?.can_create && <form className="row new" onSubmit={async (e) => { e.preventDefault(); const r = await act("create_database", { name }); if (r) navigate(`/d/${r.database_id}/edit/schema`); }}>
+        {s.data?.can_create && <form className="row new" onSubmit={async (e) => { e.preventDefault(); const r = await act("create_database", { name }); if (r) navigate(`/${r.database_id}/edit/schema`); }}>
           <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="新しいデータベースの名前（例：MCU辞典）" aria-label="新しいデータベースの名前" /><button className="primary" disabled={busy}>作る</button>
-          <label className="btn">{up ? "読み込み中…" : "書き出しから作る"}<input type="file" hidden accept=".zip,.json" disabled={up} onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; setUp(true); try { const r = await call("/api/import", { method: "POST", body: f }); navigate(`/d/${r.database_id}`); } catch (x) { toast({ text: (x as Error).message, error: true }); } finally { setUp(false); } }} /></label></form>}
+          <label className="btn">{up ? "読み込み中…" : "書き出しから作る"}<input type="file" hidden accept=".zip,.json" disabled={up} onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; setUp(true); try { const r = await call("/api/import", { method: "POST", body: f }); navigate(`/${r.database_id}`); } catch (x) { toast({ text: (x as Error).message, error: true }); } finally { setUp(false); } }} /></label></form>}
         {s.data?.deleted && <details><summary>ごみ箱（{s.data.deleted.length}）</summary><ul>{s.data.deleted.map((d: Row) => <li key={d.id}>{d.name} <button onClick={() => act("restore_database", { database_id: d.id }, { done: "戻しました", after: s.reload })}>戻す</button> <button className="danger" onClick={async () => { const n = prompt(`「${d.name}」を完全に削除します。画像、履歴、参加者の記録も消え、元に戻せません。\n（復旧用の控えには最大60日残ります）\n\n確認のため、名前を入力してください`); if (n) await act("purge_database", { database_id: d.id, confirm_name: n }, { done: "完全に削除しました", after: s.reload }); }}>完全に削除</button></li>)}</ul></details>}
       </State></main>
   );
@@ -66,11 +66,11 @@ function Admins() {
 function Database({ id, at, rest, url }: { id: string; at: string; rest: string[]; url: URL }) {
   const s = useOp("get_schema", { database_id: id });
   const slug: string | null = s.data?.database.slug ?? null;
-  const base = `/d/${slug ?? id}`;
+  const base = `/${slug ?? id}`;
   if (slug) slugs.set(slug, id);
   const ctx = useMemo(() => s.data && { id, base, schema: s.data, reload: s.reload }, [s.data, id, base]);
-  // IDや前の名前で開いたときは、今の名前のURLに直す
-  useEffect(() => { if (s.data && at !== (slug ?? id)) navigate(base + location.pathname.replace(/^\/d\/[^/]+/, "") + location.search + location.hash, true); }, [s.data, at, base]);
+  // IDや前の名前、前の形（/d/…）で開いたときは、今の名前のURLに直す
+  useEffect(() => { if (s.data && (at !== (slug ?? id) || dbRoute(url.pathname)?.old)) navigate(base + location.pathname.replace(/^(\/d)?\/[^/]+/, "") + location.search + location.hash, true); }, [s.data, at, base, url.pathname]);
   const theme = useMemo(() => s.data?.database.theme ?? {}, [JSON.stringify(s.data?.database.theme)]);
   useEffect(() => {
     const r = document.documentElement;
@@ -123,11 +123,12 @@ function App() {
   const url = usePath();
   const got = useLoad(async () => booted ?? call("/api/me"), []);
   const me = { ...got, data: got.data ?? booted };
-  const [a, id, ...rest] = splitPath(url.pathname);
+  const [a] = splitPath(url.pathname);
+  const to = dbRoute(url.pathname);
   if (!me.data) return <main className="read"><State s={me}>{null}</State></main>;
   for (const o of me.data.origins as string[]) origins.add(o);
   for (const [k, v] of Object.entries(me.data.slugs as Record<string, string>)) if (!slugs.has(k)) slugs.set(k, v);
-  if (a === "d" && id) return <Database key={slugs.get(id) ?? id} id={slugs.get(id) ?? id} at={id} rest={rest} url={url} />;
+  if (to) return <Database key={slugs.get(to.ref) ?? to.ref} id={slugs.get(to.ref) ?? to.ref} at={to.ref} rest={to.rest} url={url} />;
   return <><header className="top"><A className="name" href="/">database-builder</A><button onClick={() => fetch("/auth/logout", { method: "POST" }).then(() => (location.href = "/auth/login"))}>ログアウト</button></header>{a === "account" ? <Account me={me.data} /> : a === "admins" && me.data.user.is_owner ? <Admins /> : a ? <p className="empty">ページが見つかりません。</p> : <Home me={me.data} />}</>;
 }
 const booted = takeBoot();
