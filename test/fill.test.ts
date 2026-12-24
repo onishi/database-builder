@@ -91,3 +91,16 @@ it("設定を確かめ、書き出しと読み戻しでも保つ", async () => {
   const viewer = await makeCtx({ fetch: web, via: "mcp", actor: "ai" });
   await expect(run(viewer, "fill_from_url", { database_id: copy, table: "news" })).rejects.toThrow();
 });
+
+it("詳細ページの画像は、取得元のURLを開く。URLがないか、ネタバレ扱いなら画像そのもの", async () => {
+  await make(["ok"]);
+  await fill();
+  const { id } = await get("ok");
+  const link = async () => { const p = (await run(c, "load_page", { database_id: db, page: "record", record_id: id })); return [...p.main, ...p.side].find((x: Row) => x.type === "images").cells[0].link; };
+  expect(await link()).toEqual({ url: "https://site.example.com/ok", label: "URL" });
+  await run(c, "update_schema", { database_id: db, operations: [{ op: "update_field", field: "news.url", config: { spoiler: true } }] });
+  expect(await link()).toBeUndefined();
+  await run(c, "update_schema", { database_id: db, operations: [{ op: "update_field", field: "news.url", config: { spoiler: false } }] });
+  await run(c, "write_records", { database_id: db, records: [{ id, values: { url: null } }] });
+  expect(await link()).toBeUndefined();
+});
