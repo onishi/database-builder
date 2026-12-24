@@ -7,6 +7,8 @@
   "observability": { "enabled": true },
   // D1の本体がシンガポールにあるため、Workerもその近くで動かして往復の待ちを減らす
   "placement": { "region": "aws:ap-southeast-1" },
+  // どちらのホスト名でも動く。ログインとMCPの接続は、ホスト名ごとに別になる
+  "routes": [{ "pattern": "db.wagaya.org", "custom_domain": true }],
   "workers_dev": true,
   "preview_urls": false,
   "assets": {
@@ -18,7 +20,8 @@
     "run_worker_first": ["/"]
   },
   "vars": {
-    "APP_ORIGIN": "https://database-builder.wagaya.workers.dev",
+    "APP_ORIGIN": "https://db.wagaya.org",
+    "ALT_ORIGINS": "https://database-builder.wagaya.workers.dev",
     "WAGAYA_ISSUER": "https://auth.wagaya.org/api/auth",
     "WAGAYA_CLIENT_ID": "gkWRLwmoYmiyKagLdIPyZiToXznBWREX"
   },

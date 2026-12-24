@@ -97,12 +97,15 @@ export function useOp(name: string, input: Row | null, o: { dep?: unknown; hold?
 
 /** URLの短い名前から、データベースのIDを引く。名前を変えた後も、開いている画面は同じデータベースとして扱う */
 export const slugs = new Map<string, string>();
+/** このサービスのURL。別のホスト名で書かれたリンクも、サービス内のリンクとして扱う */
+export const origins = new Set<string>([location.origin]);
 /** サーバーがページに添えた、最初の表示に要るもの（src/worker/index.ts の boot） */
 export function takeBoot(): Row | undefined {
   const el = document.getElementById("boot");
   if (!el) return;
   const b: Row = JSON.parse(el.textContent!);
   el.remove();
+  for (const o of b.me.origins as string[]) origins.add(o);
   for (const [k, v] of Object.entries(b.me.slugs as Record<string, string>)) slugs.set(k, v);
   if (b.databases) put(keyOf("list_databases", {}), b.databases);
   if (b.schema) {

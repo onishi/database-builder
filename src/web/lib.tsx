@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type ChangeEvent, type HTMLAttributes, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
-import { aim, ApiError, arrived, call, freshState, load, op, unaim, useOp, type Loaded, type Row } from "./data";
+import { aim, ApiError, arrived, call, freshState, load, op, origins, unaim, useOp, type Loaded, type Row } from "./data";
 export { ApiError, call, load, op, useOp, type Loaded, type Row };
 
 // ---------------------------------------------------------------- 画面の移動
@@ -38,7 +38,7 @@ export const clearUnsaved = () => (blocker = null);
 /** このサービスのページを指すURLなら、そのパス。外部なら null */
 export const ownPath = (url: string): string | null => {
   const u = URL.parse(url, location.origin);
-  return u?.origin === location.origin && u.pathname.startsWith("/d/") ? u.pathname + u.search + u.hash : null;
+  return u && origins.has(u.origin) && u.pathname.startsWith("/d/") ? u.pathname + u.search + u.hash : null;
 };
 /** 登録されたURLへのリンク。外部なら新しいタブで開く（印は style.css が a[target=_blank] に付ける） */
 export function Ext({ href, children }: { href: string; children: ReactNode }) {

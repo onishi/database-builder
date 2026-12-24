@@ -1,5 +1,5 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
-import { AppError, invalid, requireRole, type Ctx, type Row } from "../core/base";
+import { AppError, invalid, originsOf, requireRole, withOrigin, type Ctx, type Row } from "../core/base";
 import { OPS, saveImage } from "../core/ops";
 import { exportData, exportZip, importData } from "../core/portable";
 import { authorize, currentUser, invite, login, loginCallback, logout, oauthCallback, SCOPES, type McpProps, type WorkerEnv } from "./auth";
@@ -67,7 +67,7 @@ async function page(request: Request, env: WorkerEnv, url: URL): Promise<Respons
 
 const meOf = async (env: WorkerEnv, user: Ctx["user"]): Promise<Row> => {
   const { results } = await env.DB.prepare("SELECT d.slug, d.id FROM databases d LEFT JOIN members m ON m.database_id = d.id AND m.user_id = ? WHERE d.slug IS NOT NULL AND (m.user_id IS NOT NULL OR (d.deleted_at IS NULL AND ? = 1))").bind(user.id, Number(!!user.is_owner)).all<{ slug: string; id: string }>();
-  return { user, mcp_url: `${env.APP_ORIGIN}/mcp`, slugs: Object.fromEntries(results.map((d) => [d.slug, d.id])) };
+  return { user, mcp_url: `${env.APP_ORIGIN}/mcp`, origins: originsOf(env), slugs: Object.fromEntries(results.map((d) => [d.slug, d.id])) };
 };
 /** 最初の表示に要るもの。読めなかったものは入れず、画面が自分で読んでエラーを出す */
 async function boot(request: Request, env: WorkerEnv, url: URL): Promise<Row | undefined> {
@@ -150,20 +150,19 @@ async function limited(request: Request, max: number): Promise<ArrayBuffer> {
   return b;
 }
 
-let provider: { origin: string; p: OAuthProvider<WorkerEnv> } | undefined;
+const providers = new Map<string, OAuthProvider<WorkerEnv>>();
 function oauth(env: WorkerEnv): OAuthProvider<WorkerEnv> {
-  if (provider?.origin !== env.APP_ORIGIN) {
-    provider = {
-      origin: env.APP_ORIGIN,
-      p: new OAuthProvider<WorkerEnv>({
-        apiRoute: "/mcp", apiHandler: mcpHandler, defaultHandler: { fetch: (r: Request, e: WorkerEnv) => app(r, e) },
-        authorizeEndpoint: "/authorize", tokenEndpoint: "/token", clientRegistrationEndpoint: "/register",
-        scopesSupported: SCOPES, requiredScopes: ["read"], accessTokenTTL: 3600,
-        resourceMetadata: { resource: `${env.APP_ORIGIN}/mcp`, resource_name: SERVICE },
-      }),
-    };
+  let p = providers.get(env.APP_ORIGIN);
+  if (!p) {
+    p = new OAuthProvider<WorkerEnv>({
+      apiRoute: "/mcp", apiHandler: mcpHandler, defaultHandler: { fetch: (r: Request, e: WorkerEnv) => app(r, e) },
+      authorizeEndpoint: "/authorize", tokenEndpoint: "/token", clientRegistrationEndpoint: "/register",
+      scopesSupported: SCOPES, requiredScopes: ["read"], accessTokenTTL: 3600,
+      resourceMetadata: { resource: `${env.APP_ORIGIN}/mcp`, resource_name: SERVICE },
+    });
+    providers.set(env.APP_ORIGIN, p);
   }
-  return provider.p;
+  return p;
 }
 
 /** 毎日の書き出し。D1のTime Travel（30日）とは別に、読み戻せる形でR2に残す。 */
@@ -188,6 +187,9 @@ export async function nightly(env: WorkerEnv): Promise<void> {
 }
 
 export default {
-  fetch: (request: Request, env: WorkerEnv, ctx: ExecutionContext) => oauth(env).fetch(request, env, ctx),
+  fetch: (request: Request, base: WorkerEnv, ctx: ExecutionContext) => {
+    const env = withOrigin(base, request);
+    return oauth(env).fetch(request, env, ctx);
+  },
   scheduled: (_e: ScheduledController, env: WorkerEnv, ctx: ExecutionContext) => ctx.waitUntil(nightly(env)),
 } satisfies ExportedHandler<WorkerEnv>;
