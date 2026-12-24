@@ -36,7 +36,7 @@
 | 実行環境 | Cloudflareを前提とし、技術構成もそれに合わせる |
 | 認証 | 画面もMCPも、ログインにはwagaya-authを使う |
 | 使える人 | 当面は所有者（onishiさん）1人と、招待された人だけ |
-| ホスト名 | 当面は`workers.dev`。`wagaya.org`への移行は、その時に考える |
+| ホスト名 | `db.wagaya.org`。以前の`workers.dev`も残す |
 | フィールドの追加 | 追加のための操作を用意し、AIもMCP経由で追加できる |
 | 閲覧画面の見た目 | 題材に合わせて作り込める機能を持ち、手元のAIにMCP経由で頼んで変えられる |
 
@@ -665,13 +665,14 @@ Workerから取得できないページや、JavaScriptで描画されるペー�
 
 リポジトリ名から、Worker名を`database-builder`とする。
 
-- 本番のURLは`https://database-builder.wagaya.workers.dev`とする。
+- 本番のURLは`https://db.wagaya.org`とする。以前の`https://database-builder.wagaya.workers.dev`も、同じデータで使えるように残す。
 - ステージング環境は作らない【決定】。動作の確認は、ローカル環境（ローカルのD1とR2）と自動テストで行う。
 - 本番のD1にマイグレーションを当てる前に、Time Travelで戻る地点を控える。
 
 - コールバックは、画面が`/auth/callback`、MCPが`/oauth/callback`。MCPの接続先は`/mcp`とする。
-- 自分のURLは設定値`APP_ORIGIN`の1か所だけに持ち、データには絶対URLを保存しない。
-- `wagaya.org`へ移すときは、wagaya-authへのコールバックの追加、画面への再ログイン、MCPの再接続が必要になる。データの移行は要らない。
+- 自分のURLは設定値だけに持つ。`APP_ORIGIN`が主なURL、`ALT_ORIGINS`がほかに受け付けるURL。リクエストの間は、開かれているホスト名のものを自分のURLとして使う。
+- ログイン（Cookie）とMCPの接続は、ホスト名ごとに別になる。書き込みの送信元と、MCPのトークンの宛先も、開かれているホスト名と一致するものだけを受ける。
+- ホスト名を足すときは、wagaya-authに`/auth/callback`と`/oauth/callback`の2つを登録する。データの移行は要らない。本文に別のホスト名で書かれたリンクも、サービス内のリンクとして開く。
 
 選択の理由は`docs/decisions/`に残す。
 

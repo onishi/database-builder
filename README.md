@@ -2,7 +2,7 @@
 
 趣味の題材を、つながりのあるデータベースとWikiとして育てるサービス。人は画面から、AIはMCPから、同じデータを編集する。
 
-- 本番：https://database-builder.wagaya.workers.dev （MCPは`/mcp`）
+- 本番：https://db.wagaya.org （MCPは`/mcp`）。以前の https://database-builder.wagaya.workers.dev も同じデータで使える
 - [仕様](SPEC.md) ／ [開発計画](ROADMAP.md) ／ [設計の記録](docs/decisions/)
 
 ## 開発

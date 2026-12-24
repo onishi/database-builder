@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import { sha256, type Row } from "../src/core/base";
+import { originsOf, sha256, withOrigin, type Row } from "../src/core/base";
+import { assertPublicUrl } from "../src/core/fetch";
 import worker, { nightly } from "../src/worker/index";
 import type { WorkerEnv } from "../src/worker/auth";
 import { admit } from "../src/worker/users";
@@ -50,6 +51,25 @@ describe("HTTP", () => {
     expect((await post({ cookie: h.cookie })).status).toBe(403);
     await env.DB.prepare("UPDATE sessions SET expires_at = 1").run();
     expect((await post(h)).status).toBe(401);
+  });
+  it("ホスト名ごとに、送信元、ログイン、MCPの接続先を分ける", async () => {
+    const alt = { ALT_ORIGINS: "https://alt.test" };
+    const at = async (host: string, path: string, init: RequestInit = {}) => { const x = createExecutionContext(); const r = await worker.fetch(new Request(`https://${host}${path}`, { redirect: "manual", ...init }), { ...wenv, ...alt }, x); await waitOnExecutionContext(x); return r; };
+    const c = await makeCtx();
+    const { cookie } = await session(c.user.id);
+    const post = async (host: string, origin: string) => (await at(host, "/api/op/list_databases", { method: "POST", headers: { cookie, origin }, body: "{}" })).status;
+    expect(await Promise.all([post("app.test", "https://app.test"), post("alt.test", "https://alt.test"), post("alt.test", "https://app.test"), post("app.test", "https://alt.test")])).toEqual([200, 200, 403, 403]);
+    for (const [host, other] of [["app.test", "alt.test"], ["alt.test", "app.test"], ["unknown.test", ""]]) {
+      const own = other ? host : "app.test"; // 設定にないホスト名は、主なURLとして扱う
+      const meta = await at(host, "/.well-known/oauth-protected-resource/mcp");
+      expect([host, meta.status]).toEqual([host, other ? 200 : 404]);
+      if (other) expect((await meta.json<Row>()).resource).toBe(`https://${own}/mcp`);
+      const me = await (await at(host, "/api/me", { headers: { cookie } })).json<Row>();
+      expect(me.mcp_url).toBe(`https://${own}/mcp`);
+      expect([...me.origins].sort()).toEqual(["https://alt.test", "https://app.test"]);
+    }
+    expect(originsOf(withOrigin({ ...env, ...alt }, new Request("https://alt.test/")))).toEqual(["https://alt.test", "https://app.test"]);
+    expect(() => assertPublicUrl("https://db.example.com/", ["https://x.example.com", "https://db.example.com"])).toThrow("このサービス自身");
   });
   it("画面のHTMLに、最初の表示に要るデータを添える。参加していない人には添えない", async () => {
     const c = await makeCtx(), other = await makeCtx();

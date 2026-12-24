@@ -1,26 +1,26 @@
-import { invalid, sha256, type Ctx } from "./base";
+import { invalid, originsOf, sha256, type Ctx } from "./base";
 import { squash } from "../shared/text";
 
 /** 内部向けの宛先を拒む。リダイレクト先にも毎回かける。 */
-export function assertPublicUrl(raw: string, own?: string): URL {
+export function assertPublicUrl(raw: string, own: string[] = []): URL {
   const u = URL.parse(raw);
   if (!u || !/^https?:$/.test(u.protocol) || u.username || u.password) throw invalid("http:// か https:// の公開URLを指定してください");
   if (u.port && !["80", "443"].includes(u.port)) throw invalid("標準以外のポートは取得できません");
   const h = u.hostname.toLowerCase().replace(/\.$/, "");
   const privateV4 = /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(h) || /^(22[4-9]|23\d|24\d|25[0-5])\./.test(h);
   if (privateV4 || h.startsWith("[") || !h.includes(".") || /(^|\.)(localhost|local|internal|intranet|lan|home|arpa|test)$/.test(h)) throw invalid("内部向けのアドレスは取得できません");
-  if (own && h === new URL(own).hostname) throw invalid("このサービス自身のURLは取得できません");
+  if (own.some((o) => h === new URL(o).hostname)) throw invalid("このサービス自身のURLは取得できません");
   return u;
 }
 
 export async function safeFetch(ctx: Ctx, raw: string, o: { maxBytes: number; accept: string }): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: string; url: string }> {
   const f = ctx.fetch ?? fetch;
-  let u = assertPublicUrl(raw, ctx.env.APP_ORIGIN);
+  let u = assertPublicUrl(raw, originsOf(ctx.env));
   const signal = AbortSignal.timeout(12_000);
   for (let hop = 0; hop < 6; hop++) {
     const res = await f(u.href, { redirect: "manual", signal, headers: { accept: o.accept, "user-agent": "Mozilla/5.0 (compatible; database-builder)" } });
     if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
-      u = assertPublicUrl(new URL(res.headers.get("location")!, u).href, ctx.env.APP_ORIGIN);
+      u = assertPublicUrl(new URL(res.headers.get("location")!, u).href, originsOf(ctx.env));
       await res.body?.cancel();
       continue;
     }
@@ -60,7 +60,7 @@ export interface Page {
   error: string | null;
 }
 export async function fetchPage(ctx: Ctx, url: string): Promise<Page> {
-  assertPublicUrl(url, ctx.env.APP_ORIGIN); // 不正なURLは「未照合」にせず、拒否する
+  assertPublicUrl(url, originsOf(ctx.env)); // 不正なURLは「未照合」にせず、拒否する
   try {
     const r = await safeFetch(ctx, url, { maxBytes: 4_000_000, accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5" });
     if (!/^(text\/|application\/(xhtml|xml|json))/i.test(r.type || "text/html")) return { text: null, hash: await sha256(r.bytes.buffer), error: `文章として読めない形式です（${r.type}）` };

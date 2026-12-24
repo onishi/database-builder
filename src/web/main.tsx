@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
-import { keepScroll, slugs, takeBoot } from "./data";
+import { keepScroll, origins, slugs, takeBoot } from "./data";
 import { A, call, DbCtx, navigate, op, Skeleton, Slide, State, Toasts, useAct, useLoad, useOp, usePath, useToast, when, type Row } from "./lib";
 import { NotesPage } from "./note";
 import { splitPath } from "../shared/route";
@@ -125,6 +125,7 @@ function App() {
   const me = { ...got, data: got.data ?? booted };
   const [a, id, ...rest] = splitPath(url.pathname);
   if (!me.data) return <main className="read"><State s={me}>{null}</State></main>;
+  for (const o of me.data.origins as string[]) origins.add(o);
   for (const [k, v] of Object.entries(me.data.slugs as Record<string, string>)) if (!slugs.has(k)) slugs.set(k, v);
   if (a === "d" && id) return <Database key={slugs.get(id) ?? id} id={slugs.get(id) ?? id} at={id} rest={rest} url={url} />;
   return <><header className="top"><A className="name" href="/">database-builder</A><button onClick={() => fetch("/auth/logout", { method: "POST" }).then(() => (location.href = "/auth/login"))}>ログアウト</button></header>{a === "account" ? <Account me={me.data} /> : a === "admins" && me.data.user.is_owner ? <Admins /> : a ? <p className="empty">ページが見つかりません。</p> : <Home me={me.data} />}</>;

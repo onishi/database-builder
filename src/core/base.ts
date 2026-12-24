@@ -7,7 +7,10 @@ export interface Env {
   FILES: R2Bucket;
   ASSETS: Fetcher;
   OAUTH_KV: KVNamespace;
+  /** このサービスのURL。リクエストの間は、開かれているホスト名のものになる（withOrigin） */
   APP_ORIGIN: string;
+  /** ほかに受け付けるURL。空白区切り */
+  ALT_ORIGINS?: string;
   WAGAYA_ISSUER: string;
   WAGAYA_CLIENT_ID: string;
   WAGAYA_CLIENT_SECRET?: string;
@@ -24,6 +27,15 @@ export interface Ctx {
   scopes: ReadonlySet<Scope>;
   /** テストで差し替える */
   fetch?: typeof fetch;
+}
+
+/** このサービスが受け付けるURL。先頭が、いま使っているもの */
+export const originsOf = (env: Env): string[] => [env.APP_ORIGIN, ...(env.ALT_ORIGINS ?? "").split(/\s+/).filter(Boolean)];
+/** 開かれたホスト名に合わせる。設定にないホスト名なら、主なURLのまま */
+export function withOrigin<E extends Env>(env: E, request: Request): E {
+  const all = originsOf(env), { host } = new URL(request.url);
+  const now = all.find((o) => new URL(o).host === host);
+  return !now || now === env.APP_ORIGIN ? env : { ...env, APP_ORIGIN: now, ALT_ORIGINS: all.filter((o) => o !== now).join(" ") };
 }
 
 /** 利用者やAIが直せるエラー。対象と直し方を必ず伝える。 */
