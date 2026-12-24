@@ -71,6 +71,16 @@ describe("HTTP", () => {
     expect(originsOf(withOrigin({ ...env, ...alt }, new Request("https://alt.test/")))).toEqual(["https://alt.test", "https://app.test"]);
     expect(() => assertPublicUrl("https://db.example.com/", ["https://x.example.com", "https://db.example.com"])).toThrow("このサービス自身");
   });
+  it("http で開かれたら、同じホスト名の https へ移す。手元の http はそのまま", async () => {
+    const x = createExecutionContext();
+    const at = (url: string, over: Partial<WorkerEnv> = {}) => worker.fetch(new Request(url, { redirect: "manual" }), { ...wenv, ALT_ORIGINS: "https://alt.test", ...over }, x);
+    for (const h of ["app.test", "alt.test"]) {
+      const r = await at(`http://${h}/d/lisa?tab=a`);
+      expect([r.status, r.headers.get("location")]).toEqual([308, `https://${h}/d/lisa?tab=a`]);
+    }
+    expect((await at("http://localhost/api/me", { APP_ORIGIN: "http://localhost" })).status).toBe(401);
+    await waitOnExecutionContext(x);
+  });
   it("画面のHTMLに、最初の表示に要るデータを添える。参加していない人には添えない", async () => {
     const c = await makeCtx(), other = await makeCtx();
     const id = await mcu(c);
