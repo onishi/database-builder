@@ -259,6 +259,24 @@ describe("一覧とトップ", () => {
     expect((await load(c, db, { page: "view", view: "年表" })).items.map((x: Row) => x.group)).toEqual(["第1章", "第1章", "第2章"]);
     await expect(run(c, "update_views", { database_id: db, save: [{ table: "作品", name: "x", kind: "rows", config: {} }] })).rejects.toThrow("group_by");
   });
+  it("外した選択肢の色は、警告に出さず、色を設定し直すと消える。取り消せば色も戻る", async () => {
+    const { c, db } = await sample();
+    const field = "作品.章";
+    await run(c, "update_schema", { database_id: db, operations: [{ op: "update_field", field: "works.arc", config: { options: ["第1章", "第2章", "第3章"] } }] });
+    await run(c, "update_design", { database_id: db, colors: [{ field, options: { 第1章: "#aa0000", 第3章: "#aa0505" } }] });
+    const colors = async () => (await run(c, "get_design", { database_id: db })).design.colors[0].options;
+    const saved = async () => Object.keys(Object.entries(JSON.parse((await env.DB.prepare("SELECT design FROM databases WHERE id = ?").bind(db).first<Row>())!.design)).find(([k]) => k.startsWith("colors."))![1] as Row).length;
+    const cut = () => run(c, "update_schema", { database_id: db, operations: [{ op: "update_field", field: "works.arc", config: { options: ["第1章", "第2章"] } }] });
+    const { change_set_id } = await cut();
+    expect(await colors()).toEqual({ 第1章: "#aa0000" });
+    await run(c, "revert_changes", { database_id: db, change_set_id });
+    expect(await colors()).toEqual({ 第1章: "#aa0000", 第3章: "#aa0505" });
+    await cut();
+    expect(await saved()).toBe(2);
+    const r = await run(c, "update_design", { database_id: db, colors: [{ field, options: { 第1章: "#aa0000" } }] });
+    expect((r.warnings ?? []).map((w: Row) => w.message).join()).not.toMatch(/色が近く|undefined/);
+    expect(await saved()).toBe(1);
+  });
   it("トップの部品と、メニュー", async () => {
     const { c, db, id } = await sample();
     await run(c, "update_design", { database_id: db, menu: [{ table: "作品" }, { record: id.c1, label: "主役の紹介" }], top: [
