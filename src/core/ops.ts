@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AppError, invalid, newId, notFound, now, effectiveRole, requireRole, type Ctx, type Role, type Row, type Scope, databaseId, dbPath, dbUrl, SLUG } from "./base";
+import { AppError, invalid, newId, notFound, now, effectiveRole, requireRole, type Ctx, type Role, type Row, type Scope, databaseId, dbPath, dbUrl } from "./base";
 import { applyDesign, designInput, menuOf, pageBlock, presentDesign, presentView, saver, stepName, titlesOf, topBlock, VIEW_KINDS, viewConfig } from "./design";
 import { fetchPage, imageType, safeFetch } from "./fetch";
 import { BATCH, fillFromUrl, pendingFills } from "./fill";
@@ -15,6 +15,7 @@ import { deleteRecords, filterInput, getRecords, listRecords, loadDictionary, me
 import { applySchema, deleteSchemaItems, fieldsOf, findField, findTable, presentSchema, schemaOperation } from "./schema";
 import { active, loadSchema, parseRow, runTx, type Schema, type Tx } from "./tx";
 import { renderMarkdown } from "../shared/links";
+import { reserved, SLUG } from "../shared/route";
 
 export interface Op {
   name: string;
@@ -48,7 +49,7 @@ function op<S extends z.ZodRawShape>(o: { name: string; title: string; descripti
   });
 }
 
-const database_id = z.string().describe("list_databases で得たID。URLの /d/ の後ろの名前でもよい");
+const database_id = z.string().describe("list_databases で得たID。URLの名前（/lisa なら lisa）でもよい");
 const write = {
   database_id,
   summary: z.string().max(300).optional().describe("何をしたかの短い説明。履歴に残る"),
@@ -103,7 +104,7 @@ op({
 op({
   name: "update_database", title: "データベースの設定", scope: "schema", description: "名前、説明、URL、見た目のテーマを変える。",
   shape: { ...write, name: z.string().trim().min(1).max(100).optional(), description: z.string().max(1000).optional(), theme: designInput.theme,
-    slug: z.string().trim().toLowerCase().regex(SLUG, "半角の英小文字、数字、ハイフンで2〜40文字にしてください。両端にハイフンは使えません").nullable().optional().describe("URLの名前。lisa なら /d/lisa で開ける。所有者だけが変えられる。null でIDのURLに戻す") },
+    slug: z.string().trim().toLowerCase().regex(SLUG, "半角の英小文字、数字、ハイフンで2〜40文字にしてください。両端にハイフンは使えません").refine((x) => !reserved(x), "その名前は、このサービスのURLに使うため付けられません。別の名前にしてください").nullable().optional().describe("URLの名前。lisa なら /lisa で開ける。所有者だけが変えられる。null でIDのURLに戻す") },
   run: (ctx, i) => tx(ctx, i, "データベースの設定を変更", async (t) => {
     const d = t.schema.database;
     if (i.name) d.name = i.name;

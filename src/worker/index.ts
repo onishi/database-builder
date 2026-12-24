@@ -5,7 +5,7 @@ import { exportData, exportZip, importData } from "../core/portable";
 import { authorize, currentUser, invite, login, loginCallback, logout, oauthCallback, SCOPES, type McpProps, type WorkerEnv } from "./auth";
 import { mcpHandler } from "./mcp";
 import { SERVICE } from "./pages";
-import { pageInput, splitPath } from "../shared/route";
+import { dbRoute, pageInput, splitPath } from "../shared/route";
 
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 const STATUS = { not_found: 404, forbidden: 403, invalid: 400, conflict: 409, too_large: 413, busy: 503 } as const;
@@ -37,7 +37,7 @@ async function app(request: Request, env: WorkerEnv): Promise<Response> {
 
 /** 画面。HTMLを先に送り始め、最初の表示に要るデータを後ろに添えるので、画面からの往復が要らない */
 async function page(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
-  const file = /\.[a-z0-9]+$/i.test(url.pathname) && !url.pathname.startsWith("/d/");
+  const file = /\.[a-z0-9]+$/i.test(url.pathname) && !dbRoute(url.pathname);
   const asset = await env.ASSETS.fetch(file ? request : new Request(new URL("/", url), { method: request.method }));
   let body = asset.body;
   const data = !file && request.method === "GET" && asset.ok && body && request.headers.has("cookie") ? boot(request, env, url).catch((e) => void console.error("boot", e)) : undefined;
@@ -75,10 +75,9 @@ async function boot(request: Request, env: WorkerEnv, url: URL): Promise<Row | u
   if (!user) return;
   const ctx: Ctx = { env, user, actor: "human", via: "web", scopes: new Set(SCOPES) };
   const read = (name: string, input: Row) => OPS.get(name)!.run(ctx, input).catch(() => undefined);
-  const [a, ref, ...rest] = splitPath(url.pathname);
-  const db = a === "d" && ref;
-  const input = db && pageInput(ref, rest, url.searchParams);
-  const [me, databases, schema, page] = await Promise.all([meOf(env, user), a ? undefined : read("list_databases", {}), db ? read("get_schema", { database_id: ref }) : undefined, input ? read("load_page", input) : undefined]);
+  const db = dbRoute(url.pathname);
+  const input = db && pageInput(db.ref, db.rest, url.searchParams);
+  const [me, databases, schema, page] = await Promise.all([meOf(env, user), splitPath(url.pathname).length ? undefined : read("list_databases", {}), db ? read("get_schema", { database_id: db.ref }) : undefined, input ? read("load_page", input) : undefined]);
   return { me, databases, schema, page };
 }
 

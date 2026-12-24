@@ -89,6 +89,8 @@ describe("HTTP", () => {
     const heads = { [c.user.id]: await session(c.user.id), [other.user.id]: await session(other.user.id) };
     const open = async (path: string, user?: string) => { const r = await req(path, user ? { headers: heads[user] } : {}, { ASSETS }); return { r, text: await r.text() }; };
     const path = `/d/${id}/r/${w.records[0].id}`;
+    expect((await open(`/${id}/r/${w.records[0].id}`, c.user.id)).text).toBe((await open(path, c.user.id)).text);
+    expect((await open("/mcp-tools")).text).toBe("<html>画面</html>"); // MCPの入口（/mcp）とは混ざらない
     const { r, text } = await open(path, c.user.id);
     expect(r.headers.get("cache-control")).toBe("private, no-store");
     expect(r.headers.get("etag")).toBeNull();

@@ -1,6 +1,6 @@
 /** 通信と、読んだものの控え。見たことのあるページはすぐ出し、裏で最新にする */
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { pageInput, splitPath } from "../shared/route";
+import { dbRoute, pageInput } from "../shared/route";
 
 export type Row = Record<string, any>;
 export class ApiError extends Error {
@@ -111,16 +111,16 @@ export function takeBoot(): Row | undefined {
   if (b.schema) {
     const id: string = b.schema.database.id;
     put(keyOf("get_schema", { database_id: id }), b.schema);
-    const i = pageInput(id, splitPath(location.pathname).slice(2), new URLSearchParams(location.search));
+    const i = pageInput(id, dbRoute(location.pathname)?.rest ?? [], new URLSearchParams(location.search));
     if (b.page && i) put(keyOf("load_page", i), b.page);
   }
   return b.me;
 }
 export function prefetch(href: string) {
   const u = URL.parse(href, location.origin);
-  const [a, ref, ...rest] = splitPath(u?.pathname ?? "");
-  if (!u || u.origin !== location.origin || a !== "d" || !ref || (navigator as unknown as { connection?: { saveData?: boolean } }).connection?.saveData) return;
-  const i = pageInput(slugs.get(ref) ?? ref, rest, u.searchParams);
+  const to = dbRoute(u?.pathname ?? "");
+  if (!u || u.origin !== location.origin || !to || (navigator as unknown as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  const i = pageInput(slugs.get(to.ref) ?? to.ref, to.rest, u.searchParams);
   if (i) load("load_page", i).catch(() => {});
 }
 let timer: ReturnType<typeof setTimeout>;
