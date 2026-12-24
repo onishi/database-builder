@@ -419,7 +419,8 @@ export async function applyDesign(db: D1Database, s: Schema, input: DesignInput)
     const table = i > 0 ? findTable(s, x.field.slice(0, i)) : undefined;
     const f = table ? findField(s, table.id, x.field.slice(i + 1)) : active(s.fields).find((f) => f.id === x.field);
     if (f?.type !== "select") throw invalid(`「${x.field}」は色分けに使えません。テーブル.フィールド の形で、select 型のフィールドを指定してください`);
-    const colors: Row = { ...next[`colors.${f.id}`] };
+    // 外された選択肢の色は、ここで片づける（外した時点では、取り消しで色も戻せるように残しておく）
+    const colors: Row = Object.fromEntries(Object.entries(next[`colors.${f.id}`] ?? {}).filter(([id]) => (f.config.options ?? []).some((o: Row) => o.id === id)));
     for (const [name, color] of Object.entries(x.options)) {
       const o = (f.config.options ?? []).find((o: Row) => o.id === name || normalize(o.name) === normalize(name));
       if (!o) throw invalid(`「${f.name}」に選択肢「${name}」がありません。使えるもの：${(f.config.options ?? []).map((o: Row) => o.name).join("、")}`);
@@ -570,9 +571,9 @@ function themeWarnings(t: Row): string[] {
 function colorWarnings(s: Schema, d: Row): string[] {
   return Object.entries(d).filter(([k]) => k.startsWith("colors.")).flatMap(([k, v]) => {
     const f = s.fields.find((f) => f.id === k.slice(7));
-    const xs = Object.entries(v as Row);
-    const near = xs.flatMap(([a, x], i) => xs.slice(i + 1).filter(([, y]) => [1, 3, 5].every((j) => Math.abs(parseInt(x.slice(j, j + 2), 16) - parseInt((y as string).slice(j, j + 2), 16)) < 20)).map(([b]) => [a, b]));
     const name = (id: string) => f?.config.options?.find((o: Row) => o.id === id)?.name;
+    const xs = Object.entries(v as Row).filter(([id]) => name(id));
+    const near = xs.flatMap(([a, x], i) => xs.slice(i + 1).filter(([, y]) => [1, 3, 5].every((j) => Math.abs(parseInt(x.slice(j, j + 2), 16) - parseInt((y as string).slice(j, j + 2), 16)) < 20)).map(([b]) => [a, b]));
     return near.map(([a, b]) => `「${f?.name}」の「${name(a)}」と「${name(b)}」の色が近く、見分けにくいです`);
   });
 }
