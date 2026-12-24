@@ -214,7 +214,7 @@ export function Img({ of, alt = "", className, lazy, instead }: { of: string; al
   const db = useDb();
   const [bad, setBad] = useState("");
   if (bad === of && instead) return <>{instead}</>;
-  if (bad === of) return <span className={`noimg broken ${className ?? ""}`} role="img" aria-label={alt || "画像"}>画像を読み込めません</span>;
+  if (bad === of) return <span className={`broken ${className ?? ""}`} role="img" aria-label={alt || "画像"}>画像を読み込めません</span>;
   return <img className={className} src={fileUrl(db.id, of)} alt={alt} loading={lazy ? "lazy" : undefined} decoding="async" referrerPolicy="no-referrer" onError={() => setBad(of)} />;
 }
 /** 一覧の小さな画像。画像がないか、読み込めなければ、名前の頭文字を出す */
