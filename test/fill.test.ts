@@ -10,6 +10,7 @@ const web = (async (u: string) => {
   const html = (h: string, status = 200) => new Response(h, { status, headers: { "content-type": "text/html" } });
   if (u.includes("none")) return html("<title>なし</title>");
   if (u.includes("refused")) return html("", 403);
+  if (u.includes("empty")) return html(`<html><head><title></title><script>challenge()</script></head><body><div id="c"></div><noscript>JavaScript を有効にしてください</noscript></body></html>`);
   if (u.includes("inner")) return html(og("https://localhost/a.png"));
   if (u.includes("hotlink.example")) return new Response("", { status: 403 });
   if (u.includes("blocked")) return html(og("https://hotlink.example/a.jpg"));
@@ -37,21 +38,21 @@ it("og:image を、書き方の違いによらず読む", () => {
 });
 
 it("登録の応答で残りを知らせ、理由を分けて記録し、同じページを二度見に行かない", async () => {
-  const w = await make(["ok", "none", "refused", "inner", "blocked"]);
-  expect(w.pending_fill).toEqual([{ table: "news", field: "pic", count: 5 }]);
+  const w = await make(["ok", "none", "refused", "empty", "inner", "blocked"]);
+  expect(w.pending_fill).toEqual([{ table: "news", field: "pic", count: 6 }]);
   expect((await run(ai, "get_schema", { database_id: db })).tables[0].fields[0].config.fill_from).toBe("url");
   const r = await fill();
   expect(r.remaining).toBe(0);
   expect(r.filled.map((x: Row) => x.title).sort()).toEqual(["blocked", "ok"]);
   expect(r.filled.find((x: Row) => x.title === "blocked").note).toContain("403");
-  expect(Object.fromEntries(r.not_filled.map((x: Row) => [x.title, x.status]))).toEqual({ none: "none", refused: "refused", inner: "failed" });
+  expect(Object.fromEntries(r.not_filled.map((x: Row) => [x.title, x.status]))).toEqual({ none: "none", refused: "refused", empty: "refused", inner: "failed" });
   expect((await get("ok")).values.pic).toEqual([{ url: "https://img.example.com/ok.jpg", alt: "" }]);
   calls = [];
   expect(await fill()).toMatchObject({ filled: [], not_filled: [], remaining: 0, change_set_id: null });
   expect(await fill({ retry: true })).toMatchObject({ remaining: 0 });
   expect(calls).toEqual([]);
   await env.DB.prepare("UPDATE page_fetches SET fetched_at = '2020' WHERE database_id = ?").bind(db).run();
-  expect((await fill({ retry: true })).not_filled).toHaveLength(3);
+  expect((await fill({ retry: true })).not_filled).toHaveLength(4);
 });
 
 it("入力済みの画像を変えず、URLが変われば見直し、取り消せる", async () => {

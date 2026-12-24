@@ -1,6 +1,6 @@
 /** 項目の設定 fill_from に従い、URL先のページの og:image から画像の項目を埋める */
 import { AppError, invalid, now, type Ctx, type Row } from "./base";
-import { ogImage, readHtml, safeFetch } from "./fetch";
+import { htmlToText, ogImage, readHtml, safeFetch } from "./fetch";
 import { TYPES, type FieldDef } from "./fieldtypes";
 import { assign } from "./records";
 import { fieldsOf, findTable } from "./schema";
@@ -54,6 +54,8 @@ async function look(ctx: Ctx, r: Row, f: Fill): Promise<Outcome> {
   try {
     const page = await readHtml(ctx, r.url);
     const found = ogImage(page.html, page.url);
+    // 自動の取得を断るのに、エラーではなく、題名も文字もないページを返すサイトがある。「指定がない」と取り違えない
+    if (!found && !htmlToText(page.html).trim()) return { ...base, status: "refused", error: "中身のないページが返りました。サイトが自動の取得を断っている可能性があります" };
     if (!found) return { ...base, status: "none", error: "og:image がありません" };
     image = (TYPES.image.parse(found, f.image.config) as Row[])[0].url;
   } catch (e) {
