@@ -10,6 +10,8 @@
   // どちらのホスト名でも動く。ログインとMCPの接続は、ホスト名ごとに別になる
   "routes": [{ "pattern": "db.wagaya.org", "custom_domain": true }],
   "workers_dev": true,
+  // 手元では、上のホスト名に書き換えずに localhost のまま受ける（開発用ログインの条件）
+  "dev": { "host": "localhost:8787" },
   "preview_urls": false,
   "assets": {
     "directory": "./dist",

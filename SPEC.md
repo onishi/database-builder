@@ -672,6 +672,7 @@ Workerから取得できないページや、JavaScriptで描画されるペー�
 - コールバックは、画面が`/auth/callback`、MCPが`/oauth/callback`。MCPの接続先は`/mcp`とする。
 - 自分のURLは設定値だけに持つ。`APP_ORIGIN`が主なURL、`ALT_ORIGINS`がほかに受け付けるURL。リクエストの間は、開かれているホスト名のものを自分のURLとして使う。
 - ログイン（Cookie）とMCPの接続は、ホスト名ごとに別になる。書き込みの送信元と、MCPのトークンの宛先も、開かれているホスト名と一致するものだけを受ける。
+- `http`で開かれたら、同じホスト名の`https`へ移す。
 - ホスト名を足すときは、wagaya-authに`/auth/callback`と`/oauth/callback`の2つを登録する。データの移行は要らない。本文に別のホスト名で書かれたリンクも、サービス内のリンクとして開く。
 
 選択の理由は`docs/decisions/`に残す。

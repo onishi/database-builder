@@ -189,6 +189,9 @@ export async function nightly(env: WorkerEnv): Promise<void> {
 export default {
   fetch: (request: Request, base: WorkerEnv, ctx: ExecutionContext) => {
     const env = withOrigin(base, request);
+    // http で開かれたら https へ移す。Cookieが https だけのものなので、そのままではログインできない
+    const url = new URL(request.url), own = new URL(env.APP_ORIGIN);
+    if (url.protocol === "http:" && own.protocol === "https:" && url.host === own.host) return Promise.resolve(new Response(null, { status: 308, headers: { location: `${own.origin}${url.pathname}${url.search}` } }));
     return oauth(env).fetch(request, env, ctx);
   },
   scheduled: (_e: ScheduledController, env: WorkerEnv, ctx: ExecutionContext) => ctx.waitUntil(nightly(env)),
