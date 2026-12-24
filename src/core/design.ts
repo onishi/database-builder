@@ -100,7 +100,8 @@ export const viewConfig = z.object({
     sort: z.object({ by: ref.describe("相手のフィールドか title"), dir: z.enum(["asc", "desc"]).default("asc") }).optional(),
   })).max(10).optional().describe("一覧の中に並べる、つながる相手の並び順と数。板ごとに新しいスレッドから、など"),
   numbered: z.boolean().optional().describe("tiles と rows の札に通し番号を付ける"),
-  controls: z.object({ counts: z.boolean().optional().describe("絞り込みの選択肢に、今の検索と絞り込みに合う件数を添える"), filters: z.array(ref).max(6).optional().describe("読者が押せる絞り込み。select、boolean、date（年ごと）のフィールド"), sorts: z.array(z.object({ label: z.string().min(1).max(30), sort: z.array(sortInput).min(1).max(3) })).max(8).optional(), kinds: z.array(z.enum(SWITCH_KINDS)).max(3).optional().describe("読者が切り替えられる形。検索、絞り込み、並び順はそのまま残る") }).optional().describe("読む人がその場で切り替えられるもの"),
+  article: z.boolean().optional().describe("list を記事向きの行にする。横長の画像、選択肢、題名、短い説明、残りの項目の順に見せる"),
+  controls: z.object({ compact: z.boolean().optional().describe("絞り込み、並び順、形の切り替えを、選択欄にして1行にまとめる"), counts: z.boolean().optional().describe("絞り込みの選択肢に、今の検索と絞り込みに合う件数を添える"), filters: z.array(ref).max(6).optional().describe("読者が押せる絞り込み。select、boolean、date（年ごと）のフィールド"), sorts: z.array(z.object({ label: z.string().min(1).max(30), sort: z.array(sortInput).min(1).max(3) })).max(8).optional(), kinds: z.array(z.enum(SWITCH_KINDS)).max(3).optional().describe("読者が切り替えられる形。検索、絞り込み、並び順はそのまま残る") }).optional().describe("読む人がその場で切り替えられるもの"),
 });
 
 // ---------------------------------------------------------------- 名前とIDの対応
@@ -402,6 +403,7 @@ export class Converter {
       ...(c.controls.sorts ? { sorts: c.controls.sorts.map((x: Row) => ({ ...x, sort: sorts(x.sort) })).filter((x: Row) => x.sort.length) } : {}),
       ...(c.controls.kinds?.length ? { kinds: [...new Set(c.controls.kinds)] } : {}),
       ...(c.controls.counts ? { counts: true } : {}),
+      ...(c.controls.compact ? { compact: true } : {}),
     };
     return JSON.parse(JSON.stringify(o));
   }
