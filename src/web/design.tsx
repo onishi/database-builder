@@ -18,7 +18,7 @@ export const Many = ({ label, v = [], opts, set }: { label: string; v?: string[]
   <select aria-label={`${label}に足す`} value="" onChange={(e) => set([...v, e.target.value])}><option value="">＋ 足す</option>{opts.filter(([k]) => !v.includes(k)).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></fieldset>;
 const swap = <T,>(xs: T[], i: number, j: number): T[] => { const n = [...xs]; [n[i], n[j]] = [n[j], n[i]]; return n; };
 
-const PAGE_PARTS: Opt[] = [["body", "本文"], ["links", "つながり"], ["fields", "項目の表"], ["text", "長文の項目"], ["images", "画像"], ["neighbors", "前後の移動"], ["map", "地図"], ["note", "自分の記録"], ["backlinks", "触れているページ"], ["sources", "出典"]];
+const PAGE_PARTS: Opt[] = [["body", "本文"], ["summary", "短い説明"], ["links", "つながり"], ["fields", "項目の表"], ["text", "長文の項目"], ["images", "画像"], ["neighbors", "前後の移動"], ["map", "地図"], ["note", "自分の記録"], ["backlinks", "触れているページ"], ["sources", "出典"]];
 const TOP_PARTS: Opt[] = [["search", "検索の入口"], ["feature", "特集（選んだもの）"], ["view", "一覧（ビュー）"], ["recent", "新しいもの・これから"], ["ranking", "つながりの多い順"], ["choices", "選択肢ごとの入口"], ["text", "文章"], ["tables", "メニューの一覧"], ["updated", "最近の更新"]];
 const STYLES: Opt[] = [["list", "一覧"], ["tiles", "札"], ["cards", "カード"], ["inline", "1行"], ["strip", "分布の帯"], ["compare", "比較の表"]];
 
@@ -40,6 +40,7 @@ function PageForm({ x, up, t }: { x: Row; up: (p: Row) => void; t: Row }) {
   const all: Opt[] = [...fieldOpts(t), ...stepOpts(s, t)];
   switch (x.type) {
     case "fields": return <><Txt label="見出し" v={x.title} set={(title) => up({ title })} /><Many label="出す項目" v={x.fields} opts={all} set={(fields) => up({ fields })} /></>;
+    case "summary": return <Txt label="見出し" v={x.title} set={(title) => up({ title })} />;
     case "text": return <><Pick label="項目" v={x.field} opts={fieldOpts(t, ["markdown", "text"])} set={(field) => up({ field })} /><Txt label="見出し" v={x.title} set={(title) => up({ title })} /><Check label="最初は折りたたむ" v={x.fold} set={(fold) => up({ fold })} /></>;
     case "images": return <Pick label="項目" none="すべての画像" v={x.field} opts={fieldOpts(t, ["image"])} set={(field) => up({ field })} />;
     case "neighbors": return <Many label="並びに使うビュー" v={x.views} opts={viewOpts(s, t)} set={(views) => up({ views })} />;

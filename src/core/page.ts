@@ -283,6 +283,7 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
 const isEmptyBlock = (x: Row, rec: Row): boolean => {
   switch (x.type) {
     case "body": return !rec.html.body;
+    case "summary": return !rec.summary;
     case "fields": case "images": case "map": return !x.cells.length;
     case "text": return !x.has;
     case "links": return x.as === "strip" ? !x.strip.length : x.as === "compare" ? x.cols.length < 2 : !x.groups.length;
@@ -312,7 +313,7 @@ export async function recordPage(ctx: Ctx, s: Schema, id: string): Promise<Row> 
   const header = p.header.map((f) => b.cell(f, r.props[f.id])).filter(Boolean);
   const used = new Set(rec.citations.filter((c: Row) => c.relation_id).map((c: Row) => c.relation_id));
   return {
-    page: "record", record: { ...rec, links: rec.links.filter((l: Row) => used.has(l.relation_id)) }, table: { key: t.key, name: t.name }, ...b.color(r), header,
+    page: "record", record: { ...rec, links: rec.links.filter((l: Row) => used.has(l.relation_id)) }, table: { key: t.key, name: t.name }, ...b.color(r), header, lead: !all.some((x) => x.type === "summary"),
     main: cut(0, p.main.length), side: cut(p.main.length, p.side.length), bottom: cut(p.main.length + p.side.length, p.bottom.length), tabs,
     empty: all.filter((x, i) => empty[i] && !["body", "backlinks", "sources", "note"].includes(x.type)).map((x) => x.title ?? x.type),
   };
@@ -500,6 +501,7 @@ const some = (xs: Row[], n = 5) => `${xs.slice(0, n).map((x) => `  - ${itemText(
 function blockText(x: Row, rec?: Row): string {
   const h = `■ ${x.title ? `${x.title}（${x.type}）` : x.type}`;
   switch (x.type) {
+    case "summary": return `${h}：${rec!.summary}`;
     case "body": return `■ 本文（${rec!.body.length}文字）：${rec!.body.replace(/\s+/g, " ").slice(0, 100)}`;
     case "text": return x.html !== undefined ? `${h}：${x.html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").slice(0, 100)}` : `${h}${x.fold ? "［折りたたみ］" : ""}${x.spoiler ? `：${HIDDEN}` : ""}`;
     case "fields": case "images": case "map": return `${h}\n${x.cells.map((c: Row) => `  - ${cellText(c)}`).join("\n")}`;
@@ -537,5 +539,5 @@ export function pageText(m: Row): string {
   if (m.page === "top") return m.blocks.map((x: Row) => blockText(x)).join("\n");
   if (m.page === "view") return `${m.table.name}「${m.view.name}」${viewText(m)}`;
   const sec = (n: string, xs: Row[]) => (xs.length ? `\n── ${n} ──\n${xs.map((x) => blockText(x, m.record)).join("\n")}` : "");
-  return `${m.table.name}「${m.record.title}」${m.mark ? `〔${m.mark} ${m.color ?? "色なし"}〕` : ""}\n見出し：${m.header.map(cellText).join("、") || "名前だけ"}${sec("本文の列", m.main)}${sec("脇の列", m.side)}${m.tabs.map((x: Row) => sec(`タブ「${x.title}」`, x.blocks)).join("")}${sec("下の段", m.bottom)}${m.empty.length ? `\n\nこのレコードでは空のため出ない部品：${m.empty.join("、")}` : ""}`;
+  return `${m.table.name}「${m.record.title}」${m.mark ? `〔${m.mark} ${m.color ?? "色なし"}〕` : ""}${m.lead && m.record.summary ? `\n短い説明：${m.record.summary}` : ""}\n見出し：${m.header.map(cellText).join("、") || "名前だけ"}${sec("本文の列", m.main)}${sec("脇の列", m.side)}${m.tabs.map((x: Row) => sec(`タブ「${x.title}」`, x.blocks)).join("")}${sec("下の段", m.bottom)}${m.empty.length ? `\n\nこのレコードでは空のため出ない部品：${m.empty.join("、")}` : ""}`;
 }

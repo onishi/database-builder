@@ -259,6 +259,19 @@ describe("一覧とトップ", () => {
     expect((await load(c, db, { page: "view", view: "年表" })).items.map((x: Row) => x.group)).toEqual(["第1章", "第1章", "第2章"]);
     await expect(run(c, "update_views", { database_id: db, save: [{ table: "作品", name: "x", kind: "rows", config: {} }] })).rejects.toThrow("group_by");
   });
+  it("短い説明は、標準では名前の下に出し、部品で置いたらそこだけに出す", async () => {
+    const { c, ai, db, id } = await sample();
+    await run(c, "write_records", { database_id: db, records: [{ id: id.w1, summary: "始まりの物語" }] });
+    const open = (r: string) => load(c, db, { page: "record", record_id: r });
+    const text = async () => (await run(ai, "preview_page", { database_id: db, page: "record", record_id: id.w1 })).text;
+    expect((await open(id.w1)).lead).toBe(true);
+    expect(await text()).toContain("短い説明：始まりの物語");
+    await run(ai, "update_design", { database_id: db, pages: [{ table: "作品", page: { main: [{ type: "links", path: ["登場キャラクター"] }, { type: "summary", title: "あらすじ" }] } }] });
+    const m = await open(id.w1);
+    expect([m.lead, m.main.filter((x: Row) => x.type === "summary")]).toEqual([false, [{ type: "summary", title: "あらすじ" }]]);
+    expect(await text()).toContain("■ あらすじ（summary）：始まりの物語");
+    expect((await open(id.w2)).main.some((x: Row) => x.type === "summary")).toBe(false);
+  });
   it("外した選択肢の色は、警告に出さず、色を設定し直すと消える。取り消せば色も戻る", async () => {
     const { c, db } = await sample();
     const field = "作品.章";
