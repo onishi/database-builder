@@ -2,6 +2,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { A, fileUrl, imageRef, Img, LoadMore, navigate, op, Slide, Spoiler, State, tableOf, useDb, useOp, useTyped, Value, when, type Row } from "./lib";
 import { pageInput } from "../shared/route";
+import { countText } from "../shared/text";
 import { MapView } from "./map";
 import { NoteBlock } from "./note";
 import { Prose, Sources } from "./view";
@@ -31,7 +32,7 @@ function More<T>({ items, limit, children }: { items: T[]; limit?: number; child
 
 export function Tile({ x }: { x: Row }) {
   const db = useDb();
-  const inner = <>{x.no && <b>{x.no}</b>}<span>{x.title}</span>{x.count !== undefined && <em>{x.count}</em>}</>;
+  const inner = <>{x.no && <b>{x.no}</b>}<span>{x.title}</span>{x.count !== undefined && <em>{countText(x)}</em>}</>;
   if (x.spoiler) return <Spoiler on><span className="tile plain">{x.title}</span></Spoiler>;
   if (!x.id) return <span className="tile plain">{inner}</span>;
   return <A className={`tile${x.color ? " has" : ""}${x.current ? " now" : ""}`} aria-current={x.current ? "page" : undefined} style={paint(x.color)} href={href(db.base, x)} title={x.mark}>{inner}</A>;
@@ -51,7 +52,7 @@ export function ItemCard({ x, sub }: { x: Row; sub?: ReactNode }) {
 function ListItem({ x }: { x: Row }) {
   const db = useDb();
   const cells = (x.cells ?? []).filter(Boolean);
-  return <li style={paint(x.color)} className={x.color ? "has" : undefined}>{x.spoiler ? <Spoiler on><span>{x.title}</span></Spoiler> : x.id ? <A href={href(db.base, x)}>{x.title}</A> : <span>{x.title}</span>}{x.count !== undefined && <em className="n">{x.count}</em>}{cells.map((c: Row, i: number) => <span key={i} className="lv">{c.field?.type === "boolean" ? c.label : <Cell c={c} label={!c.items} />}</span>)}</li>;
+  return <li style={paint(x.color)} className={x.color ? "has" : undefined}>{x.spoiler ? <Spoiler on><span>{x.title}</span></Spoiler> : x.id ? <A href={href(db.base, x)}>{x.title}</A> : <span>{x.title}</span>}{x.count !== undefined && <em className="n">{countText(x)}</em>}{cells.map((c: Row, i: number) => <span key={i} className="lv">{c.field?.type === "boolean" ? c.label : <Cell c={c} label={!c.items} />}</span>)}</li>;
 }
 
 export function Strip({ all, on, label }: { all: Row[]; on: (i: number) => boolean; label: string }) {

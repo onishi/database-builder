@@ -9,6 +9,7 @@ import { firstImage, getRecords, listRecords, loadDictionary } from "./records";
 import { activeRelations, fieldsOf, findField, findTable } from "./schema";
 import { active, type Schema } from "./tx";
 import { renderMarkdown } from "../shared/links";
+import { countText } from "../shared/text";
 import { diffOrder, meanOrder } from "./compare";
 
 type Lite = Row; // id, table_id, title, reading, summary, props
@@ -41,6 +42,18 @@ async function loadEdges(db: D1Database, reqs: { ids: string[]; steps: Step[] }[
     }
   });
   return (self, step) => got.get(`${self}|${stepId(step)}`) ?? [];
+}
+
+/** 2段でたどった相手ごとに、中間が全部で何件あるかを数える。known は、1段目のつながりを1つでも持つもの */
+async function loadTotals(db: D1Database, ids: string[], [a, z]: Step[]): Promise<Map<string, { all: number; known: number }>> {
+  if (!ids.length) return new Map();
+  const [mid, end] = z.dir === "out" ? ["from_id", "to_id"] : ["to_id", "from_id"];
+  const { results } = await db.prepare(
+    `SELECT id, count(*) AS n, sum(k) AS known FROM (SELECT DISTINCT r.${end} AS id, o.id AS via,
+       EXISTS (SELECT 1 FROM relations q JOIN records p ON p.id = q.${a.dir === "out" ? "from_id" : "to_id"} WHERE q.${a.dir === "out" ? "to_id" : "from_id"} = o.id AND q.relation_type_id = ? AND q.deleted_at IS NULL AND p.deleted_at IS NULL) AS k
+     FROM relations r JOIN records o ON o.id = r.${mid} WHERE r.${end} IN (SELECT value FROM json_each(?)) AND r.relation_type_id = ? AND r.deleted_at IS NULL AND o.deleted_at IS NULL) GROUP BY id`,
+  ).bind(a.r.id, JSON.stringify(ids), z.r.id).all<{ id: string; n: number; known: number }>();
+  return new Map(results.map((x) => [x.id, { all: x.n, known: x.known }]));
 }
 
 // ---------------------------------------------------------------- 部品の共通部分
@@ -122,6 +135,8 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
   const first = await loadEdges(db, [{ ids: [r.id], steps: [...links.map((l) => l.path[0]), ...inline] }]);
   // 2段目と、中間（1段なら相手）が持つつながりを、まとめて1回で読む
   const second = await loadEdges(db, links.map((l) => ({ ids: first(r.id, l.path[0]).map((e) => e.row.id), steps: [...(l.path[1] ? [l.path[1]] : []), ...l.near] })));
+  const totals = new Map(await Promise.all(links.filter((l) => l.x.show_total && l.path[1]).map(async (l) =>
+    [l.x, await loadTotals(db, [...new Set(first(r.id, l.path[0]).flatMap((v) => second(v.row.id, l.path[1]).map((t) => t.row.id as string)))], l.path)] as const)));
   const universe = new Map<string, Lite[]>();
   for (const v of new Set(blocks.flatMap((x) => (x.type === "neighbors" ? x.views : x.strip_view ? [x.strip_view] : [])))) {
     const view = viewOf(s, v);
@@ -129,6 +144,10 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
   }
 
   const evalLinks = ({ x, path, refs }: (typeof links)[number]): Row => {
+    const outOf = (id?: string): Row => {
+      const t = id && totals.get(x)?.get(id);
+      return t ? { of: { n: t.known, unit: b.tables.get(path[0].table)!.name, ...(t.all > t.known ? { rest: t.all - t.known, lack: stepLabel({ ...path[0], dir: path[0].dir === "out" ? "in" : "out" }) } : {}) } } : {};
+    };
     const two = path.length === 2;
     const fallback = two && x.fallback ? findField(s, path[0].table, x.fallback) : undefined;
     const base = { type: "links", title: x.title ?? stepLabel(path.at(-1)!), as: x.as ?? "list", fold: x.fold, limit: x.limit, ordered: x.ordered ?? (path.length === 1 && !x.sort && path[0].dir === "out" && !!path[0].r.ordered) };
@@ -200,7 +219,7 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
       let rows = [...merged.values()].map((es) => {
         const e = es[0];
         const spoiler = !e.target && fallback!.config.spoiler;
-        return { es, m: { ...(e.target ? b.item(e.target) : { title: b.text(fallback!, e.via!.props[fallback!.id]), via: e.via!.id, ...(spoiler ? { spoiler: true } : {}) }), ...(e.target?.id === r.id ? { current: true } : {}), cells: cells(es), ...(x.show_count ? { count: new Set(es.map((y) => y.via?.id ?? y.rels[0].rid)).size } : {}) } as Row };
+        return { es, m: { ...(e.target ? b.item(e.target) : { title: b.text(fallback!, e.via!.props[fallback!.id]), via: e.via!.id, ...(spoiler ? { spoiler: true } : {}) }), ...(e.target?.id === r.id ? { current: true } : {}), cells: cells(es), ...(x.show_count || x.show_total ? { count: new Set(es.map((y) => y.via?.id ?? y.rels[0].rid)).size } : {}), ...outOf(e.target?.id) } as Row };
       });
       if (x.sort) {
         const f = refs.sort?.field;
@@ -431,7 +450,7 @@ const cellText = (c: Row): string => {
   const v = c.v;
   return `${c.label}：${Array.isArray(v) ? v.map((x) => x.asset ?? x.url ?? x).join("、") : v && typeof v === "object" ? (v.value ?? `${v.lat},${v.lng}`) : v}`;
 };
-const itemText = (x: Row): string => `${x.no ? `${x.no}. ` : ""}${x.spoiler ? HIDDEN : x.title}${x.current ? "（このページ）" : ""}${x.count !== undefined ? `［${x.count}］` : ""}${x.mark ? `〔${x.mark}${x.color ? ` ${x.color}` : ""}〕` : ""}${(x.cells ?? []).filter(Boolean).length ? `（${x.cells.filter(Boolean).map(cellText).join("／")}）` : ""}`;
+const itemText = (x: Row): string => `${x.no ? `${x.no}. ` : ""}${x.spoiler ? HIDDEN : x.title}${x.current ? "（このページ）" : ""}${x.count !== undefined ? `［${countText(x)}］` : ""}${x.mark ? `〔${x.mark}${x.color ? ` ${x.color}` : ""}〕` : ""}${(x.cells ?? []).filter(Boolean).length ? `（${x.cells.filter(Boolean).map(cellText).join("／")}）` : ""}`;
 const some = (xs: Row[], n = 5) => `${xs.slice(0, n).map((x) => `  - ${itemText(x)}`).join("\n")}${xs.length > n ? `\n  - ほか${xs.length - n}件` : ""}`;
 
 function blockText(x: Row, rec?: Row): string {

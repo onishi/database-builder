@@ -66,7 +66,7 @@ async function page(request: Request, env: WorkerEnv, url: URL): Promise<Respons
 }
 
 const meOf = async (env: WorkerEnv, user: Ctx["user"]): Promise<Row> => {
-  const { results } = await env.DB.prepare("SELECT d.slug, d.id FROM members m JOIN databases d ON d.id = m.database_id WHERE m.user_id = ? AND d.slug IS NOT NULL").bind(user.id).all<{ slug: string; id: string }>();
+  const { results } = await env.DB.prepare("SELECT d.slug, d.id FROM databases d LEFT JOIN members m ON m.database_id = d.id AND m.user_id = ? WHERE d.slug IS NOT NULL AND (m.user_id IS NOT NULL OR (d.deleted_at IS NULL AND ? = 1))").bind(user.id, Number(!!user.is_owner)).all<{ slug: string; id: string }>();
   return { user, mcp_url: `${env.APP_ORIGIN}/mcp`, slugs: Object.fromEntries(results.map((d) => [d.slug, d.id])) };
 };
 /** 最初の表示に要るもの。読めなかったものは入れず、画面が自分で読んでエラーを出す */

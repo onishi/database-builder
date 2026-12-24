@@ -105,7 +105,7 @@ describe("招待と役割", () => {
     await run(gone, "remove_member", { database_id: db, user_id: left.user.id });
     await expect(run(left, "get_schema", { database_id: db })).rejects.toThrow(/見つかりません/);
   });
-  it("管理者を決められるのは最初の管理者だけで、参加していないデータベースは見えない", async () => {
+  it("最初の管理者は全データベースを編集でき、通常の管理者を任命できる", async () => {
     const db = await mcu(c);
     const { invite } = await run(c, "create_invite", { database_id: db, role: "viewer" });
     const who = { iss: "https://auth.test", sub: "new-admin", name: "A" };
@@ -123,7 +123,12 @@ describe("招待と役割", () => {
     expect((await run(boss, "list_users")).users.find((u: Row) => u.id === user_id)).toMatchObject({ admin: true, first: false, databases: 1 });
     const a = await asWho();
     const { database_id } = await run(a, "create_database", { name: "A の" });
-    await expect(run(boss, "get_schema", { database_id })).rejects.toThrow(/見つかりません/);
+    expect((await run(boss, "list_databases")).databases.find((d: Row) => d.id === database_id)).toMatchObject({ role: "editor" });
+    expect((await run(boss, "get_schema", { database_id })).role).toBe("editor");
+    await run(boss, "update_design", { database_id, theme: { accent: "#112233" } });
+    await expect(run(boss, "create_invite", { database_id, role: "editor" })).rejects.toThrow(/owner/);
+    await expect(run(c, "get_schema", { database_id })).rejects.toThrow(/見つかりません/);
+    await expect(run(a, "get_schema", { database_id: db })).resolves.toMatchObject({ role: "viewer" });
     // 参加先がなくなっても、管理者は入れる。外されて参加先もなければ入れず、一覧にも出ない
     await env.DB.prepare("DELETE FROM members WHERE user_id = ?").bind(user_id).run();
     expect(await admit(env, who)).not.toBeNull();

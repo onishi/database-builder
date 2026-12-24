@@ -64,14 +64,23 @@ export async function dbUrl(ctx: Ctx, id: string): Promise<string> {
 export const ROLE_NAMES: Record<Role, string> = { owner: "所有者", editor: "編集者", viewer: "閲覧者" };
 const RANK: Record<Role, number> = { viewer: 0, editor: 1, owner: 2 };
 
-/** 全操作の入口で必ず呼ぶ。参加していないデータベースは存在も明かさない。 */
+/** 最初の管理者は、各データベースで最低でも編集者として扱う。 */
+export function effectiveRole(user: Ctx["user"], role: Role | null): Role | null {
+  return user.is_owner && role !== "owner" ? "editor" : role;
+}
+
+/** 全操作の入口で、データベースの有効な役割を確認する。 */
 export async function requireRole(ctx: Ctx, databaseId: string, need: Role, opts: { allowDeleted?: boolean } = {}): Promise<Role> {
   const row = await ctx.env.DB.prepare(
-    "SELECT m.role, d.deleted_at FROM members m JOIN databases d ON d.id = m.database_id WHERE m.database_id = ? AND m.user_id = ?",
+    `SELECT m.role, d.deleted_at
+     FROM databases d LEFT JOIN members m ON m.database_id = d.id AND m.user_id = ?
+     WHERE d.id = ?`,
   )
-    .bind(databaseId, ctx.user.id)
-    .first<{ role: Role; deleted_at: string | null }>();
-  if (!row || (row.deleted_at && !opts.allowDeleted)) throw notFound("データベース");
-  if (RANK[row.role] < RANK[need]) throw new AppError("forbidden", `この操作には${ROLE_NAMES[need]}（${need}）の役割が必要です`);
-  return row.role;
+    .bind(ctx.user.id, databaseId)
+    .first<{ role: Role | null; deleted_at: string | null }>();
+  if (!row || (row.deleted_at && (!opts.allowDeleted || !row.role))) throw notFound("データベース");
+  const role = effectiveRole(ctx.user, row.role);
+  if (!role) throw notFound("データベース");
+  if (RANK[role] < RANK[need]) throw new AppError("forbidden", `この操作には${ROLE_NAMES[need]}（${need}）の役割が必要です`);
+  return role;
 }
