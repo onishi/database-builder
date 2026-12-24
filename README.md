@@ -3,7 +3,14 @@
 趣味の題材を、つながりのあるデータベースとWikiとして育てるサービス。人は画面から、AIはMCPから、同じデータを編集する。
 
 - 本番：https://db.wagaya.org （MCPは`/mcp`）。以前の https://database-builder.wagaya.workers.dev も同じデータで使える
-- [仕様](SPEC.md) ／ [開発計画](ROADMAP.md) ／ [設計の記録](docs/decisions/)
+
+| 文書 | 内容 |
+| --- | --- |
+| [SPEC.md](SPEC.md) | 仕様。何を、どういう決まりで作るか |
+| [docs/database.md](docs/database.md) | データベースの設計。テーブル、索引、JSONの形、書き込みと削除の流れ |
+| [docs/architecture.md](docs/architecture.md) | 実装の構成。コードの地図、操作とMCPツールの一覧、URL、設定値 |
+| [ROADMAP.md](ROADMAP.md) | 開発計画と、今の状況 |
+| [docs/decisions/](docs/decisions/) | 選んだ理由と、確認の記録 |
 
 ## 開発
 
@@ -11,7 +18,7 @@
 npm install
 cp .dev.vars.example .dev.vars
 npm run dev      # http://localhost:8787 。開発用ログインで入れる
-npm run check    # 型検査とテスト
+npm run check    # 型検査、lint、テスト、ビルド
 ```
 
 画面を直したら`npm run build`で`dist`を更新する。
