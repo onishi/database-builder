@@ -30,7 +30,7 @@ const linksBlock = z.object({
   strip_view: ref.optional().describe("strip のとき、全体の並びに使うビュー"),
   number: z.object({ by: ref.optional(), in: z.array(z.string()).max(30).optional() }).optional().describe("tiles に番号を付ける。by と in を指定すると、当てはまるものだけに付ける"),
   sort: z.object({ by: ref.describe("count（つながりの多い順）、title、または相手の項目"), dir: z.enum(["asc", "desc"]).default("asc") }).optional(),
-  show_count: z.boolean().optional().describe("中間が何件あるかを添える（共演回数など）"), limit: z.number().int().min(1).max(200).optional().describe("最初に見せる件数"), fold: z.boolean().optional().describe("最初は折りたたむ"),
+  show_count: z.boolean().optional().describe("中間が何件あるかを添える（共演回数など）"), show_total: z.boolean().optional().describe("2段のたどり方で、回数に全体の数を添える。曲のページに [\"公演\",\"ツアー\"] を並べると「6/8公演」になる。1段目のつながりがまだ1つもない中間（セットリスト未登録の公演など）は分母に入れず、別に示す"), limit: z.number().int().min(1).max(200).optional().describe("最初に見せる件数"), fold: z.boolean().optional().describe("最初は折りたたむ"),
 });
 export const pageBlock = z.discriminatedUnion("type", [
   z.object({ type: z.literal("body"), title }),
@@ -257,6 +257,7 @@ export class Converter {
           o.where = conds;
         }
         if (b.fallback) o.fallback = steps.length === 2 ? this.field(steps[0].table, b.fallback) : this.miss("fallback を使える2段のたどり方", []);
+        if (b.show_total && steps.length !== 2) o.show_total = this.miss("show_total を使える2段のたどり方", []);
         if (b.group_by) o.group_by = b.group_by === "via" ? (steps.length === 2 ? "via" : this.miss("via で分けられる2段のたどり方", [])) : this.ref(scope, b.group_by, "見出し");
         if (b.sort && !["count", "title"].includes(b.sort.by)) { const by = this.ref(scope, b.sort.by, "並べ替え"); o.sort = by && { ...b.sort, by }; }
         if (b.number) o.number = await this.cond(scope, b.number, "番号");

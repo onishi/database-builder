@@ -39,3 +39,7 @@ export function normalize(s: string): string {
 export function squash(s: string): string {
   return s.normalize("NFKC").toLowerCase().replace(/[\s\u200b\u00ad]+/g, "");
 }
+
+/** 回数の表示。全体の数が分かるときは「6/8公演」とし、まだ分からないものがあれば添える */
+export const countText = (x: { count?: number; of?: { n: number; unit: string; rest?: number; lack?: string } }): string =>
+  x.of ? `${x.count}/${x.of.n}${x.of.unit}${x.of.rest ? `（ほか${x.of.rest}${x.of.unit}は${x.of.lack}なし）` : ""}` : `${x.count}`;

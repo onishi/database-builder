@@ -71,6 +71,7 @@ function LinksForm({ x, up, t }: { x: Row; up: (p: Row) => void; t: Row }) {
         {x.sort && <Check label="大きい・新しいものから" v={x.sort.dir === "desc"} set={(d) => up({ sort: { ...x.sort, dir: d ? "desc" : "asc" } })} />}
         {two && <Pick label="相手がないときに出す項目" v={x.fallback} opts={fieldOpts(mid, ["text"])} set={(fallback) => up({ fallback })} />}
         {two && <Check label="回数を添える" v={x.show_count} set={(show_count) => up({ show_count })} />}
+        {two && <Check label={`全体の数も添える（6/8${mid.name}）`} v={x.show_total} set={(show_total) => up({ show_total })} />}
         {x.as === "tiles" && <Check label="番号を付ける" v={!!x.number} set={(n) => up({ number: n ? {} : undefined })} />}
         {x.as === "tiles" && x.number && <fieldset><legend>番号を付けるもの（選ばなければすべて）</legend>{cond(x.number, (number) => up({ number: number.by ? number : {} }))}</fieldset>}
         <Num label="最初に見せる件数" v={x.limit} set={(limit) => up({ limit })} /></>}

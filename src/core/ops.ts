@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AppError, invalid, newId, notFound, now, requireRole, type Ctx, type Role, type Row, type Scope, databaseId, dbPath, dbUrl, SLUG } from "./base";
+import { AppError, invalid, newId, notFound, now, effectiveRole, requireRole, type Ctx, type Role, type Row, type Scope, databaseId, dbPath, dbUrl, SLUG } from "./base";
 import { applyDesign, designInput, menuOf, pageBlock, presentDesign, presentView, saver, stepName, titlesOf, topBlock, VIEW_KINDS, viewConfig } from "./design";
 import { fetchPage, imageType, safeFetch } from "./fetch";
 import { createInvite, listMembers, listUsers, revokeInvite, setAdmin, setMember } from "./members";
@@ -69,9 +69,10 @@ op({
   async run(ctx) {
     const { results } = await ctx.env.DB.prepare(
       `SELECT d.id, d.slug, d.name, d.description, d.theme, d.deleted_at, m.role, (SELECT count(*) FROM records r WHERE r.database_id = d.id AND r.deleted_at IS NULL) AS record_count
-       FROM databases d JOIN members m ON m.database_id = d.id WHERE m.user_id = ? ORDER BY d.created_at`,
-    ).bind(ctx.user.id).all<Row>();
-    const all = results.map((r) => ({ ...r, theme: JSON.parse(r.theme) }) as Row);
+       FROM databases d LEFT JOIN members m ON m.database_id = d.id AND m.user_id = ?
+       WHERE (d.deleted_at IS NULL AND ? = 1) OR m.user_id IS NOT NULL ORDER BY d.created_at`,
+    ).bind(ctx.user.id, Number(!!ctx.user.is_owner)).all<Row>();
+    const all = results.map((r) => ({ ...r, role: effectiveRole(ctx.user, r.role), theme: JSON.parse(r.theme) }) as Row);
     const trash = all.filter((r) => r.deleted_at && r.role === "owner");
     return { databases: all.filter((r) => !r.deleted_at).map(({ deleted_at: _, ...r }) => r), ...(trash.length ? { deleted: trash.map((r) => ({ id: r.id, name: r.name })) } : {}), can_create: ctx.user.can_create_database };
   },
@@ -426,6 +427,7 @@ const PARTS = {
     登場キャラクターと演じた人: { type: "links", title: "登場キャラクター", path: ["クレジット", "演じたキャラクター"], with: ["人物"], where: [{ by: "役職", in: ["出演"] }], fallback: "役名" },
     同じシリーズの作品を番号つきの列で: { type: "links", title: "シリーズ", path: ["シリーズ", "シリーズ作品"], group_by: "via", as: "tiles", number: {} },
     よく共演するキャラクター: { type: "links", title: "よく共演するキャラクター", path: ["登場作品", "登場キャラクター"], show_count: true, sort: { by: "count", dir: "desc" }, limit: 12 },
+    曲を披露したツアーと公演数: { type: "links", title: "披露したツアー", path: ["披露した公演", "ツアー"], show_total: true, sort: { by: "開始日", dir: "desc" } },
     出ている時期の帯: { type: "links", title: "登場時期", path: ["登場作品"], as: "strip", strip_view: "公開順のビュー" },
     ツアーの公演ごとのセットリストを比べる: { type: "links", title: "セットリストの変化", path: ["公演", "演奏曲"], as: "compare", sort: { by: "via:開催日" } },
   },

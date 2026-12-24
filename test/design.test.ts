@@ -1,3 +1,4 @@
+import { countText } from "../src/shared/text";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Ctx, Row } from "../src/core/base";
 import { asAi, env, makeCtx, mcu, run, setup } from "./helpers";
@@ -68,6 +69,29 @@ describe("詳細ページの組み立て", () => {
     const shown = JSON.stringify([m.main, m.side, m.bottom]);
     expect(shown).not.toContain("W1");
     expect(shown).toContain("犯人");
+  });
+  it("回数に全体の数を添え、つながりのない中間は分けて数える", async () => {
+    const c = await makeCtx();
+    const { database_id } = await run(c, "create_database", { name: "音楽" });
+    await run(c, "update_schema", { database_id, operations: [
+      ...[["song", "曲"], ["show", "公演"], ["tour", "ツアー"]].map(([key, name]) => ({ op: "add_table", key, name })),
+      { op: "add_relation", key: "setlist", from: "show", to: "song", name: "セットリスト", inverse_name: "披露した公演", ordered: true, allow_duplicates: true },
+      { op: "add_relation", key: "tour_shows", from: "tour", to: "show", name: "公演一覧", inverse_name: "ツアー" },
+    ] });
+    const r = (await run(c, "write_records", { database_id, records: [
+      { ref: "a", table: "song", title: "曲A" }, { ref: "b", table: "song", title: "曲B" },
+      { ref: "s1", table: "show", title: "1日目", links: [{ relation: "setlist", to: "a" }, { relation: "setlist", to: "b" }, { relation: "setlist", to: "a" }] },
+      { ref: "s2", table: "show", title: "2日目", links: [{ relation: "setlist", to: "b" }] },
+      { ref: "s3", table: "show", title: "3日目" },
+      { ref: "s4", table: "show", title: "単発", links: [{ relation: "setlist", to: "a" }] },
+      { table: "tour", title: "春", links: ["s1", "s2", "s3"].map((to) => ({ relation: "tour_shows", to })) },
+      { table: "tour", title: "夏", links: [{ relation: "tour_shows", to: "s4" }] },
+    ] })).records;
+    await run(c, "update_design", { database_id, pages: [{ table: "song", page: { main: [{ type: "links", title: "T", path: ["披露した公演", "ツアー"], show_total: true, sort: { by: "title" } }] } }] });
+    const items = block(await load(c, database_id, { page: "record", record_id: r[0].id }), "T").groups[0].items;
+    // 同じ公演で2回歌っても1公演
+    expect(items.map((x: Row) => [x.title, countText(x as any)])).toEqual([["夏", "1/1公演"], ["春", "1/2公演（ほか1公演はセットリストなし）"]]);
+    expect((await run(asAi(c), "preview_page", { database_id, page: "record", record_id: r[0].id })).text).toContain("春［1/2公演（ほか1公演はセットリストなし）］");
   });
   it("共演の回数と、出ている時期の帯を数える", async () => {
     const { c, db, id } = await sample();
