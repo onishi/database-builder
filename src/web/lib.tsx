@@ -219,7 +219,8 @@ export function Img({ of, alt = "", className, lazy, instead }: { of: string; al
 }
 /** 一覧の小さな画像。画像がないか、読み込めなければ、名前の頭文字を出す */
 export function Cover({ x }: { x: Row }) {
-  const letter = (title?: string) => <span className={x.color ? "noimg painted" : "noimg"} title={title} aria-hidden>{[...x.title][0]}</span>;
+  const head = /[\p{L}\p{N}]/u.exec(x.title)?.[0] ?? [...x.title][0]; // 「や【で始まる名前は、その次の文字
+  const letter = (title?: string) => <span className={x.color ? "noimg painted" : "noimg"} title={title} aria-hidden>{head}</span>;
   return x.image ? <Img of={x.image} lazy instead={letter("画像を読み込めません")} /> : letter();
 }
 export const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
