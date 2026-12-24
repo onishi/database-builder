@@ -121,7 +121,7 @@ function usable(s: Schema, v: Row): Row {
   });
   c.group_by = open(c.group_by);
   c.time = f(c.time)?.id;
-  c.controls = c.controls && { filters: (c.controls.filters ?? []).filter((k: string) => open(k)), sorts: (c.controls.sorts ?? []).filter((x: Row) => x.sort.every((y: Row) => any(y.field))), kinds: c.controls.kinds, counts: c.controls.counts };
+  c.controls = c.controls && { filters: (c.controls.filters ?? []).filter((k: string) => open(k)), sorts: (c.controls.sorts ?? []).filter((x: Row) => x.sort.every((y: Row) => any(y.field))), kinds: c.controls.kinds, counts: c.controls.counts, compact: c.controls.compact };
   return c;
 }
 
@@ -416,13 +416,13 @@ export async function viewPage(db: D1Database, s: Schema, tableRef: string, q: V
     : f.type === "date" ? [...(numbers.get(f.id)?.keys() ?? [])].sort().reverse().map((value) => ({ value, name: `${value}年` }))
     : (f.config.options ?? []).map((o: Row) => ({ value: o.id, name: o.name, color: s.database.design[`colors.${f.id}`]?.[o.id] }));
   return {
-    page: "view", table: { key: t.key, name: t.name, description: t.description }, view: { id: v.id, name: v.name, kind, ...(c.ratio ? { ratio: c.ratio } : {}), ...(c.density ? { density: c.density } : {}), ...(hasImage ? { images: true } : {}) },
+    page: "view", table: { key: t.key, name: t.name, description: t.description }, view: { id: v.id, name: v.name, kind, ...(c.ratio ? { ratio: c.ratio } : {}), ...(c.density ? { density: c.density } : {}), ...(c.article ? { article: true } : {}), ...(hasImage ? { images: true } : {}) },
     views: saved.map((x) => ({ id: x.id, name: x.name })),
     columns: cols.map((x) => (x.field ? { key: x.field.id, label: x.field.name, sortable: !["image", "markdown", "location"].includes(x.field.type) && !x.field.config.spoiler } : { key: stepId(x.step!), label: stepLabel(x.step!), sortable: false })),
     counts: counts.map(stepLabel), grouped: !!g, total, items,
     controls: {
       filters: filterFields.map((f) => ({ key: f.id, label: f.name, options: optionsOf(f).map((o) => ({ ...o, ...(c.controls?.counts && !offset ? { n: numbers.get(f.id)?.get(f.type === "boolean" ? String(Number(o.value === "true")) : o.value) ?? 0 } : {}) })) })),
-      sorts: (c.controls?.sorts ?? []).map((x: Row) => x.label), kinds, kind: v.kind,
+      sorts: (c.controls?.sorts ?? []).map((x: Row) => x.label), kinds, kind: v.kind, ...(c.controls?.compact ? { compact: true } : {}),
       active: Object.entries(q.choose ?? {}).flatMap(([k, value]) => { const f = findField(s, t.id, k); return f ? [{ key: f.id, label: f.name, name: f.type === "select" ? (f.config.options?.find((o: Row) => o.id === value || o.name === value)?.name ?? value) : f.type === "date" ? `${value}年` : f.type === "boolean" ? (value === "true" ? f.config.true_label || "はい" : f.config.false_label || "いいえ") : value, value: f.config.options?.find((o: Row) => o.id === value || o.name === value)?.id ?? value }] : []; }),
     },
     ...(offset + rows.length < total ? { next_cursor: String(offset + rows.length) } : {}),

@@ -176,6 +176,17 @@ function ThumbRow({ x, images }: { x: Row; images: boolean }) {
   return <li className={x.color ? "has" : undefined} style={paint(x.color)}>{images && <A href={href(db.base, x)} tabIndex={-1} aria-hidden><Cover x={x} /></A>}
     <div><A href={href(db.base, x)}>{x.title}</A>{cells.length ? <p>{cells.map((c: Row, i: number) => <span key={i}><Cell c={c.field?.type === "markdown" ? { ...c, v: String(c.v).slice(0, 80) } : c} /></span>)}</p> : x.summary && <p>{x.summary}</p>}</div></li>;
 }
+/** 記事向きの行。選択肢、題名、短い説明、残りの項目の順 */
+function ArticleRow({ x, images }: { x: Row; images: boolean }) {
+  const db = useDb();
+  const icon = db.schema.database.theme.icon;
+  const cells = shownCells(x).filter((c) => c.field?.type !== "image");
+  const kick = (c: Row) => c.field?.type === "select";
+  const blank = <span className="noimg" aria-hidden>{icon || [...x.title][0]}</span>;
+  return <li style={paint(x.color)}>{images && <A className="shot" href={href(db.base, x)} tabIndex={-1} aria-hidden>{x.image ? <Img of={x.image} lazy instead={blank} /> : blank}</A>}
+    <div>{cells.some(kick) && <p className="kicks">{cells.filter(kick).map((c, i) => <Cell key={i} c={c} />)}</p>}<A className="name" href={href(db.base, x)}>{x.title}</A>{x.summary && <p className="sum">{x.summary}</p>}
+      <p className="meta">{cells.filter((c) => !kick(c)).map((c, i) => <span key={i}><Cell c={c.field?.type === "markdown" ? { ...c, v: String(c.v).slice(0, 80) } : c} /></span>)}</p></div></li>;
+}
 /** 一覧の中身。m.view.kind の形で描く */
 export function ViewBody({ m, items, sort, onSort }: { m: Row; items: Row[]; sort?: Row | null; onSort?: (k: string) => void }) {
   const db = useDb();
@@ -183,7 +194,7 @@ export function ViewBody({ m, items, sort, onSort }: { m: Row; items: Row[]; sor
   const max = (i: number) => Math.max(1, ...items.map((x) => x.counts?.[i] ?? 0));
   const grouped = (render: (xs: Row[]) => ReactNode) => m.grouped ? groupsOf(items).map((g) => <section key={g.label} className="grp"><h2>{g.label}<small>{g.items.length}</small></h2>{render(g.items)}</section>) : render(items);
   switch (kind) {
-    case "list": return <>{grouped((xs) => <ul className="thumbs">{xs.map((x) => <ThumbRow key={x.id} x={x} images={!!m.view.images} />)}</ul>)}</>;
+    case "list": return m.view.article ? <>{grouped((xs) => <ul className="articles">{xs.map((x) => <ArticleRow key={x.id} x={x} images={!!m.view.images} />)}</ul>)}</> : <>{grouped((xs) => <ul className="thumbs">{xs.map((x) => <ThumbRow key={x.id} x={x} images={!!m.view.images} />)}</ul>)}</>;
     case "card": return <>{grouped((xs) => <div className="cards" data-ratio={m.view.images ? m.view.ratio : undefined}>{xs.map((x) => <ItemCard key={x.id} x={x} />)}</div>)}</>;
     case "tiles": return <>{grouped((xs) => <div className="tiles">{xs.map((x) => <Tile key={x.id} x={x} />)}</div>)}</>;
     case "shelf": {
@@ -243,6 +254,15 @@ function Controls({ m, set, order, setOrder, setKind }: { setKind: (k: string | 
   const extra = m.controls.active.filter((a: Row) => !m.controls.filters.some((f: Row) => f.key === a.key));
   if (!m.controls.filters.length && !m.controls.sorts.length && !m.controls.kinds.length && !extra.length) return null;
   const num = (o: Row) => o.n !== undefined && <em>{o.n}</em>;
+  if (m.controls.compact) {
+    const pick = (label: string, v: string, opts: [string, string, boolean?][], go: (v: string) => void, on: boolean) => <label key={label} className={on ? "on" : undefined}><small>{label}</small><select value={v} onChange={(e) => go(e.target.value)}>{opts.map(([k, n, off]) => <option key={k} value={k} disabled={off}>{n}</option>)}</select></label>;
+    return <div className="controls one">
+      {m.controls.filters.map((f: Row) => pick(f.label, on(f.key) ?? "", [["", "すべて"], ...f.options.map((o: Row) => [o.value, `${o.name}${o.n !== undefined ? `（${o.n}）` : ""}`, o.n === 0 && on(f.key) !== o.value] as [string, string, boolean])], (v) => set(f.key, v || null), !!on(f.key)))}
+      {m.controls.sorts.length > 0 && pick("並び順", order ?? "0", m.controls.sorts.map((l: string, i: number) => [String(i), l]), (v) => setOrder(v === "0" ? null : v), false)}
+      {m.controls.kinds.length > 1 && pick("表示", m.view.kind, m.controls.kinds.map((k: string) => [k, k === "list" && !m.view.images ? "行" : KIND_NAMES[k]]), (k) => setKind(k === m.controls.kind ? null : k), false)}
+      {extra.map((a: Row) => <button key={a.key} aria-pressed onClick={() => set(a.key, null)}>{a.label}：{a.name}　×</button>)}
+    </div>;
+  }
   return (
     <div className="controls">
       {m.controls.filters.map((f: Row) => f.options.length > 12 ? <div key={f.key}><small>{f.label}</small><select aria-label={f.label} value={on(f.key) ?? ""} onChange={(e) => set(f.key, e.target.value || null)}><option value="">すべて</option>{f.options.map((o: Row) => <option key={o.value} value={o.value} disabled={o.n === 0 && on(f.key) !== o.value}>{o.name}{o.n !== undefined && `（${o.n}）`}</option>)}</select></div> : <Slide key={f.key} role="group" aria-label={f.label}><small>{f.label}</small><button aria-pressed={!on(f.key)} onClick={() => set(f.key, null)}>すべて</button>{f.options.map((o: Row) => <button key={o.value} aria-pressed={on(f.key) === o.value} disabled={o.n === 0 && on(f.key) !== o.value} onClick={() => set(f.key, on(f.key) === o.value ? null : o.value)}>{o.color && <i className="dot" style={paint(o.color)} />}{o.name}{num(o)}</button>)}</Slide>)}

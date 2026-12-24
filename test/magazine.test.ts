@@ -24,3 +24,16 @@ it("新着を先頭が大きい形にし、項目を添え、順位表を小さ�
   expect((await run(ai, "get_design", { database_id: db })).design.top[0]).toMatchObject({ as: "magazine", with: ["話し手", "secret"] });
   await expect(run(ai, "update_design", { database_id: db, top: [{ type: "recent", view: "記事の新着", date: "掲載日", with: ["ない項目"] }] })).rejects.toThrow();
 });
+
+it("一覧を記事向きの行にし、絞り込みを1行にまとめる設定を残せる", async () => {
+  const c = await makeCtx();
+  const db = await mcu(c);
+  const config = { fields: ["公開日"], article: true, controls: { compact: true, kinds: ["list", "table"], sorts: [{ label: "新しい順", sort: [{ field: "公開日", dir: "desc" }] }] } };
+  const id = (await run(asAi(c), "update_views", { database_id: db, save: [{ table: "作品", name: "記事ふう", kind: "list", config }] })).views[0].id;
+  const m = await run(c, "load_page", { database_id: db, page: "view", table: "作品", view: id });
+  expect(m.view.article).toBe(true);
+  expect(m.controls).toMatchObject({ compact: true, sorts: ["新しい順"] });
+  expect((await run(asAi(c), "get_design", { database_id: db })).views.find((x: any) => x.id === id).config).toMatchObject({ article: true, controls: { compact: true } });
+  const plain = await run(c, "load_page", { database_id: db, page: "view", table: "作品", view: "table" });
+  expect(plain.view.article ?? plain.controls.compact).toBeUndefined();
+});
