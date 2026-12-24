@@ -454,8 +454,8 @@ export const sortInput = z.object({ field: z.string().describe("フィールドk
 
 /** 一覧に使う列。本文と検索用の文章は大きいので読まない */
 const LIGHT = "r.id, r.table_id, r.title, r.reading, r.summary, r.props, r.updated_at";
-interface Find { table?: string; query?: string; filters?: z.infer<typeof filterInput>[]; /** 伏せている値だけに当たるものを除く。読む画面では、件数からも中身を推測できないようにする */ safe?: boolean }
-const fieldExpr = (f: FieldDef) => `json_extract(r.props, '$."${f.id}"${TYPES[f.type].sortPath ?? ""}')`;
+interface Find { table?: string; ids?: string[]; query?: string; filters?: z.infer<typeof filterInput>[]; /** 伏せている値だけに当たるものを除く。読む画面では、件数からも中身を推測できないようにする */ safe?: boolean }
+export const fieldExpr = (f: FieldDef) => `json_extract(r.props, '$."${f.id}"${TYPES[f.type].sortPath ?? ""}')`;
 const findTerms = (q: Find) => normalize(q.query ?? "").split(" ").filter(Boolean).slice(0, 8);
 
 /** 検索語がネタバレ扱いの値だけに当たっているレコード */
@@ -476,6 +476,7 @@ async function conditions(db: D1Database, s: Schema, q: Find): Promise<{ table?:
   const binds: unknown[] = [s.database.id];
   if (table) (where.push("r.table_id = ?"), binds.push(table.id));
   else (where.push("r.table_id IN (SELECT value FROM json_each(?))"), binds.push(JSON.stringify(active(s.tables as any[]).map((t) => t.id))));
+  if (q.ids) (where.push("r.id IN (SELECT value FROM json_each(?))"), binds.push(JSON.stringify(q.ids)));
   const terms = findTerms(q);
   for (const t of terms) (where.push("instr(r.search_text, ?) > 0"), binds.push(t));
   const hide = q.safe ? await spoiled(db, s, table, terms) : [];

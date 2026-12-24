@@ -46,7 +46,7 @@ export const topBlock = z.discriminatedUnion("type", [
   z.object({ type: z.literal("tables"), title }),
   z.object({ type: z.literal("view"), title, view: ref, limit: z.number().int().min(1).max(200).optional() }),
   z.object({ type: z.literal("recent"), title, view: ref, date: ref.describe("日付のフィールド"), when: z.enum(["past", "future"]).default("past"), limit: z.number().int().min(1).max(50).optional() }),
-  z.object({ type: z.literal("ranking"), title, view: ref, by: ref.describe("件数を数えるリレーション"), limit: z.number().int().min(1).max(50).optional(), strip_view: ref.optional().describe("相手の側のビュー。並びの中のどこにつながりがあるかを帯で見せる") }),
+  z.object({ type: z.literal("ranking"), title, view: ref, by: ref.describe("件数を数えるリレーション"), date: ref.optional().describe("最近の分だけを数えるとき、つながる相手の日付のフィールド（記事の公開日など）"), days: z.number().int().min(1).max(3650).optional().describe("date を指定したとき、今日までの何日間を数えるか。既定は30"), limit: z.number().int().min(1).max(50).optional(), strip_view: ref.optional().describe("相手の側のビュー。並びの中のどこにつながりがあるかを帯で見せる") }),
   z.object({ type: z.literal("choices"), title, table: ref, field: ref.describe("select のフィールド。選択肢ごとの入口を並べる"), view: ref.optional().describe("開く先のビュー") }),
   z.object({ type: z.literal("search"), title, targets: z.array(z.object({ table: ref, view: ref.optional().describe("結果を開くビュー"), field: ref.optional().describe("date なら年、select なら選択肢、boolean ならどちらかを選んで探す。省略すると言葉で探す"), label: z.string().max(30).optional() })).min(1).max(8) }).describe("探す対象を選べる検索の入口"),
   z.object({ type: z.literal("feature"), title, text: z.string().max(1000).optional().describe("紹介文"), items: z.array(z.object({ record: ref.describe("レコードID"), note: z.string().max(200).optional().describe("ひとこと") })).min(1).max(24) }).describe("レコードを選んで並べる特集の棚"),
@@ -329,6 +329,12 @@ export class Converter {
       const by = this.step(t!, b.by);
       if (!by) return;
       o.by = by;
+      if (b.days && !b.date) return this.miss("days で区切るための date（つながる相手の日付のフィールド）", []);
+      if (b.date) {
+        const d = this.field(stepOf(this.s, t!, b.by)!.table, b.date, "日付", ["date"]);
+        if (!d) return;
+        Object.assign(o, { date: d, days: b.days ?? 30 });
+      }
       if (b.strip_view) o.strip_view = this.view(b.strip_view, stepOf(this.s, t!, b.by)!.table);
     }
     return o;

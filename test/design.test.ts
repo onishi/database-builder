@@ -271,6 +271,25 @@ describe("一覧とトップ", () => {
     expect(choices.items.map((x: Row) => [x.name, x.count])).toEqual([["第1章", 2], ["第2章", 1]]);
     expect(tables.items.map((x: Row) => x.label)).toEqual(["作品", "主役の紹介"]);
   });
+  it("つながりの多い順を、最近の分だけで数える", async () => {
+    const { c, ai, db } = await sample();
+    const day = (n: number) => new Date(Date.now() + 9 * 3600_000 - n * 86400_000).toISOString().slice(0, 10);
+    await run(c, "write_records", { database_id: db, records: [
+      { ref: "a", table: "works", title: "今日", values: { released: day(0) } }, { ref: "b", table: "works", title: "範囲の端", values: { released: day(29) } },
+      { ref: "x", table: "works", title: "範囲の外", values: { released: day(30) } }, { ref: "y", table: "works", title: "明日", values: { released: day(-1) } },
+      { table: "chars", title: "新人", links: ["a", "b", "x", "y"].map((to) => ({ relation: "appears", to })) },
+      { table: "chars", title: "端だけ", links: [{ relation: "appears", to: "b" }] }, { table: "chars", title: "今日だけ", links: [{ relation: "appears", to: "a" }] }] });
+    await run(c, "update_views", { database_id: db, save: [{ table: "chars", name: "人物", kind: "table", config: {} }] });
+    const rank = { type: "ranking", view: "人物", by: "登場作品" };
+    const top = async (o: Row) => { await run(ai, "update_design", { database_id: db, top: [{ ...rank, ...o }] }); return (await load(c, db, { page: "top" })).blocks[0]; };
+    const r = await top({ date: "公開日" });
+    expect(r.title).toBe("最近30日で登場作品の多いキャラクター");
+    expect(r.items.map((x: Row) => [x.title, x.count])).toEqual([["新人", 2], ["今日だけ", 1], ["端だけ", 1]]);
+    expect((await top({ date: "公開日", days: 31, limit: 1 })).items.map((x: Row) => [x.title, x.count])).toEqual([["新人", 3]]);
+    expect((await run(ai, "get_design", { database_id: db })).design.top[0]).toMatchObject({ date: "released", days: 31 });
+    await expect(top({ days: 7 })).rejects.toThrow("date");
+    await expect(top({ date: "章" })).rejects.toThrow("date 型");
+  });
   it("詳細ページのタブ。空のタブは出さず、置いた部品を下の段に重ねない", async () => {
     const { c, ai, db, id } = await sample();
     const tabs = [{ title: "配役", blocks: [WORK_PAGE.main[0]] }, { title: "シリーズ", blocks: [{ type: "links", path: ["シリーズ"] }] }, { title: "本文", blocks: [{ type: "body" }] }];

@@ -5,7 +5,7 @@
 import { dbPath, notFound, type Ctx, type Row } from "./base";
 import { colorField, findView, hiddenOf, menuOf, pageOf, refOf, stepId, stepLabel, stepOf, topOf, viewOf, type Ref, type Scope, type Step } from "./design";
 import { TYPES, type FieldDef } from "./fieldtypes";
-import { countBy, firstImage, getRecords, listRecords, loadDictionary } from "./records";
+import { countBy, fieldExpr, firstImage, getRecords, listRecords, loadDictionary } from "./records";
 import { activeRelations, fieldsOf, findField, findTable } from "./schema";
 import { active, type Schema } from "./tx";
 import { renderMarkdown } from "../shared/links";
@@ -410,6 +410,18 @@ export async function viewPage(db: D1Database, s: Schema, tableRef: string, q: V
 
 // ---------------------------------------------------------------- トップ
 
+/** 期間内の相手が多い順。同じ件数なら、相手がより新しいものを先にする */
+async function rankWithin(db: D1Database, s: Schema, q: { table: string; filters: Row[] }, step: Step, f: FieldDef, range: [string, string], limit: number): Promise<{ rows: Row[] }> {
+  const [me, ot] = step.dir === "out" ? ["from_id", "to_id"] : ["to_id", "from_id"];
+  const { results } = await db.prepare(
+    `SELECT x.${me} AS id FROM relations x JOIN records r ON r.id = x.${ot} WHERE x.relation_type_id = ? AND x.deleted_at IS NULL AND r.deleted_at IS NULL AND ${fieldExpr(f)} BETWEEN ? AND ? GROUP BY x.${me} ORDER BY count(*) DESC, max(${fieldExpr(f)}) DESC, x.${me}`,
+  ).bind(step.r.id, ...range).all<Row>();
+  const ids = results.map((r) => r.id as string);
+  const { rows } = await listRecords(db, s, { ...q, ids, limit: ids.length, offset: 0, light: true } as any);
+  const at = new Map(ids.map((id, i) => [id, i]));
+  return { rows: rows.sort((a, b) => at.get(a.id)! - at.get(b.id)!).slice(0, limit) };
+}
+
 export async function topPage(db: D1Database, s: Schema): Promise<Row> {
   const b = new Builder(db, s);
   const list = await topOf(db, s);
@@ -442,11 +454,17 @@ export async function topPage(db: D1Database, s: Schema): Promise<Row> {
       case "ranking": {
         const v = findView(s, x.view);
         const step = stepOf(s, v.table_id, x.by)!;
-        const { rows } = await listRecords(db, s, { table: v.table_id, filters: [...(usable(s, v).filters ?? []), { field: stepId(step), op: "not_empty" }] as any, sort: [{ field: stepId(step), dir: "desc" }], limit: x.limit ?? 10, offset: 0, light: true });
+        const f = x.date && findField(s, step.table, x.date);
+        const from = f && new Date(Date.parse(today) - (x.days - 1) * 86400_000).toISOString().slice(0, 10);
+        const filters = usable(s, v).filters ?? [];
+        const { rows } = f
+          ? await rankWithin(db, s, { table: v.table_id, filters }, step, f, [from, today], x.limit ?? 10)
+          : await listRecords(db, s, { table: v.table_id, filters: [...filters, { field: stepId(step), op: "not_empty" }] as any, sort: [{ field: stepId(step), dir: "desc" }], limit: x.limit ?? 10, offset: 0, light: true });
+        const counted = (r: Lite) => { const d = f && (r.props[f.id]?.value as string | undefined); return !f || (!!d && d >= from && d <= today); };
         const edges = await loadEdges(db, [{ ids: rows.map((r) => r.id), steps: [step] }]);
         const sv = x.strip_view && viewOf(s, x.strip_view);
         const all = sv ? (await b.view(sv, { limit: 400 })).rows : [];
-        return { type: "ranking", title: x.title ?? `${stepLabel(step)}の多い${tableName(v.table_id)}`, universe: all.map((u) => ({ id: u.id, title: u.title, ...b.color(u) })), items: rows.map((r) => { const es = edges(r.id, step); const on = new Set(es.map((e) => e.row.id)); return { ...b.item(r), count: es.length, ...(sv ? { on: all.flatMap((u, i) => (on.has(u.id) ? [i] : [])) } : {}) }; }) };
+        return { type: "ranking", title: x.title ?? `${f ? `最近${x.days}日で` : ""}${stepLabel(step)}の多い${tableName(v.table_id)}`, universe: all.map((u) => ({ id: u.id, title: u.title, ...b.color(u) })), items: rows.map((r) => { const es = edges(r.id, step).filter((e) => counted(e.row)); const on = new Set(es.map((e) => e.row.id)); return { ...b.item(r), count: es.length, ...(sv ? { on: all.flatMap((u, i) => (on.has(u.id) ? [i] : [])) } : {}) }; }) };
       }
       case "choices": {
         const f = findField(s, x.table, x.field)!;
