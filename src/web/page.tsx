@@ -49,9 +49,11 @@ export function ItemCard({ x, sub }: { x: Row; sub?: ReactNode }) {
     </A>
   );
 }
+/** 真偽の項目は名前だけを出すので、当てはまらないときは出さない */
+const shownCells = (x: Row): Row[] => (x.cells ?? []).filter((c: Row | null) => c && !(c.field?.type === "boolean" && !c.v));
 function ListItem({ x }: { x: Row }) {
   const db = useDb();
-  const cells = (x.cells ?? []).filter(Boolean);
+  const cells = shownCells(x);
   return <li style={paint(x.color)} className={x.color ? "has" : undefined}>{x.spoiler ? <Spoiler on><span>{x.title}</span></Spoiler> : x.id ? <A href={href(db.base, x)}>{x.title}</A> : <span>{x.title}</span>}{x.count !== undefined && <em className="n">{countText(x)}</em>}{cells.map((c: Row, i: number) => <span key={i} className="lv">{c.field?.type === "boolean" ? c.label : <Cell c={c} label={!c.items} />}</span>)}</li>;
 }
 
@@ -78,7 +80,21 @@ function Compare({ x }: { x: Row }) {
   </div>;
 }
 
+/** 返信のツリー。親のすぐ下に、深さの分だけ字下げして並べる。深いほど1段の幅を狭め、本文の幅を残す */
+function Tree({ x }: { x: Row }) {
+  const db = useDb();
+  return <>{x.groups.map((g: Row, i: number) => <div key={g.item?.id ?? g.label + i} className="grp">{g.label && <h3>{g.label}<small>{g.items.length}</small></h3>}
+    <More items={g.items as Row[]} limit={x.limit}>{(xs) => <div className="tree" role="list" style={{ "--max": Math.max(1, ...g.items.map((y: Row) => y.depth)) } as CSSProperties}>{xs.map((y, j) => {
+      const cells = shownCells(y);
+      const long = (c: Row) => ["markdown", "text"].includes(c.field?.type);
+      return <article key={j} role="listitem" aria-level={y.depth + 1} style={{ ...paint(y.color), "--d": y.depth } as CSSProperties}>
+        <header><A href={href(db.base, y)}>{y.title}</A>{cells.filter((c: Row) => !long(c)).map((c: Row, k: number) => <span key={k} className="lv">{c.field?.type === "boolean" ? c.label : <Cell c={c} label={!!c.items} />}</span>)}</header>
+        {cells.filter(long).map((c: Row, k: number) => <div key={k} className="txt"><Cell c={c} /></div>)}</article>;
+    })}</div>}</More></div>)}</>;
+}
+
 function Links({ x }: { x: Row }) {
+  if (x.as === "tree") return <Tree x={x} />;
   if (x.as === "compare") return <Compare x={x} />;
   if (x.as === "strip") return <Strip all={x.strip} on={(i) => x.strip[i].on} label={x.title} />;
   return <>{x.groups.map((g: Row, i: number) => (

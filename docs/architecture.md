@@ -25,7 +25,7 @@ flowchart LR
 | `src/core/import.ts`、`fetch.ts` | 出典つきの取り込み、安全なURL取得と引用の照合 |
 | `src/core/fill.ts` | URL先の`og:image`から画像の項目を埋める |
 | `src/core/history.ts`、`purge.ts`、`portable.ts` | 履歴と取り消し、完全削除、書き出しと読み込み |
-| `src/core/design.ts`、`page.ts`、`compare.ts` | 見せ方の設定、閲覧ページの組み立て、並びの比較 |
+| `src/core/design.ts`、`page.ts`、`compare.ts`、`tree.ts` | 見せ方の設定、閲覧ページの組み立て、並びの比較、返信のツリー |
 | `src/core/members.ts`、`notes.ts`、`table.ts` | 参加者と招待、個人の記録、表としての読み書き |
 | `src/worker/index.ts` | HTTPの入口、画面のHTML、画像の配信、夜間の処理 |
 | `src/worker/auth.ts`、`users.ts` | wagaya-authでのログイン、OAuthゲートウェイ、使える人の判定 |
@@ -132,7 +132,7 @@ flowchart LR
 | ファイル | 主な内容 |
 | --- | --- |
 | `core.test.ts` | 構造、つながり、検索、履歴、取り込み、権限、書き出し |
-| `design.test.ts`、`compare.test.ts` | 見せ方、一覧、トップ、件数、ネタバレ、比較の表 |
+| `design.test.ts`、`compare.test.ts`、`tree.test.ts` | 見せ方、一覧、トップ、件数、ネタバレ、比較の表、返信のツリー |
 | `sharing.test.ts` | 招待、役割、個人の記録、完全削除、表の一括入力 |
 | `worker.test.ts` | ログイン、ホスト名、画像、夜間の書き出し、5,000件での速さ |
 | `links.test.ts`、`image.test.ts`、`slug.test.ts` | 自動リンク、画像、URLの名前 |

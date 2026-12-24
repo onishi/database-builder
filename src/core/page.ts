@@ -11,6 +11,7 @@ import { active, type Schema } from "./tx";
 import { renderMarkdown } from "../shared/links";
 import { countText } from "../shared/text";
 import { diffOrder, meanOrder } from "./compare";
+import { treeOrder } from "./tree";
 
 type Lite = Row; // id, table_id, title, reading, summary, props
 interface Edge { rid: string; props: Row; row: Lite }
@@ -127,8 +128,8 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
     for (const p of x.path) path.push(stepOf(s, path.at(-1)?.table ?? r.table_id, p)!);
     const scope: Scope = { path };
     const ref = (k?: string) => (k ? refOf(s, scope, k) : undefined);
-    const refs = { with: (x.with ?? []).map(ref).filter(Boolean) as Ref[], where: (x.where ?? []).map((c: Row) => ({ ref: ref(c.by)!, in: c.in })), group: x.group_by === "via" ? undefined : ref(x.group_by), sort: x.sort && !["count", "title"].includes(x.sort.by) ? ref(x.sort.by) : undefined, number: x.number?.by ? { ref: ref(x.number.by)!, in: x.number.in } : undefined };
-    const all = [...refs.with, ...refs.where.map((c: Row) => c.ref), refs.group, refs.sort, refs.number?.ref].filter(Boolean) as Ref[];
+    const refs = { parent: x.as === "tree" ? ref(x.parent) : undefined, with: (x.with ?? []).map(ref).filter(Boolean) as Ref[], where: (x.where ?? []).map((c: Row) => ({ ref: ref(c.by)!, in: c.in })), group: x.group_by === "via" ? undefined : ref(x.group_by), sort: x.sort && !["count", "title"].includes(x.sort.by) ? ref(x.sort.by) : undefined, number: x.number?.by ? { ref: ref(x.number.by)!, in: x.number.in } : undefined };
+    const all = [...refs.with, ...refs.where.map((c: Row) => c.ref), refs.group, refs.sort, refs.number?.ref, refs.parent].filter(Boolean) as Ref[];
     return { x, path, refs, near: all.filter((k) => k.step).map((k) => k.step!) };
   });
   const inline = blocks.filter((x) => x.type === "fields").flatMap((x) => x.fields.map((k: string) => (findField(s, r.table_id, k) ? undefined : stepOf(s, r.table_id, k))).filter(Boolean) as Step[]);
@@ -233,6 +234,7 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
         const sign = x.sort.dir === "desc" ? -1 : 1;
         rows = rows.map((y) => ({ y, k: key(y) })).sort((a, c) => (a.k === undefined ? 1 : c.k === undefined ? -1 : a.k < c.k ? -sign : a.k > c.k ? sign : 0)).map((y) => y.y);
       }
+      if (refs.parent) rows = treeOrder(rows.map((y) => y.m.id), (i) => near(rows[i].es[0], refs.parent!).map((y) => y.id)).map(({ i, depth }) => ({ ...rows[i], m: { ...rows[i].m, depth } }));
       let n = 0;
       if (x.number) for (const y of rows) if (!refs.number || hit(y.es[0], refs.number)) y.m.no = ++n;
       return { label: g.label, ...(g.item ? { item: g.item } : {}), items: rows.map((y) => y.m).slice(0, 500) };
@@ -496,7 +498,7 @@ const cellText = (c: Row): string => {
   return `${c.label}：${Array.isArray(v) ? v.map((x) => x.asset ?? x.url ?? x).join("、") : v && typeof v === "object" ? (v.value ?? `${v.lat},${v.lng}`) : v}`;
 };
 const itemText = (x: Row): string => `${x.no ? `${x.no}. ` : ""}${x.spoiler ? HIDDEN : x.title}${x.current ? "（このページ）" : ""}${x.count !== undefined ? `［${countText(x)}］` : ""}${x.mark ? `〔${x.mark}${x.color ? ` ${x.color}` : ""}〕` : ""}${(x.cells ?? []).filter(Boolean).length ? `（${x.cells.filter(Boolean).map(cellText).join("／")}）` : ""}`;
-const some = (xs: Row[], n = 5) => `${xs.slice(0, n).map((x) => `  - ${itemText(x)}`).join("\n")}${xs.length > n ? `\n  - ほか${xs.length - n}件` : ""}`;
+const some = (xs: Row[], n = 5) => `${xs.slice(0, n).map((x) => `  ${"  ".repeat(x.depth ?? 0)}- ${itemText(x)}`).join("\n")}${xs.length > n ? `\n  - ほか${xs.length - n}件` : ""}`;
 
 function blockText(x: Row, rec?: Row): string {
   const h = `■ ${x.title ? `${x.title}（${x.type}）` : x.type}`;

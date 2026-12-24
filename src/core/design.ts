@@ -19,14 +19,15 @@ const title = z.string().max(60).optional();
 const cond = z.object({ by: ref.describe("フィールドかリレーション"), in: z.array(z.string().max(300)).min(1).max(30).describe("選択肢の名前、相手のレコード名、または値") });
 const path = z.array(ref).min(1).max(2).describe('つながりのたどり方。["シリーズ"] は1段。["クレジット","人物"] は中間のクレジットを飛ばして、その先の人物を並べる');
 
-export const LINK_STYLES = ["list", "cards", "tiles", "inline", "strip", "compare"] as const;
+export const LINK_STYLES = ["list", "cards", "tiles", "inline", "strip", "compare", "tree"] as const;
 const linksBlock = z.object({
   type: z.literal("links"), title, path,
   with: z.array(ref).max(8).optional().describe("相手の横に添える項目。つながりの項目、中間のレコードの項目とつながり、相手の項目から探す。迷うときは via: か target: を前に付ける。省略すると、つながりが持つ項目を出す"),
   where: z.array(cond).max(5).optional().describe('絞り込み。例 [{"by":"役職","in":["監督"]}]'),
   fallback: ref.optional().describe("2段目の相手がないときに代わりに出す、中間レコードのフィールド（役名など）"),
   group_by: ref.optional().describe("見出しで分ける項目。via なら中間のレコードごとに分ける（シリーズごとの作品の列など）"),
-  as: z.enum(LINK_STYLES).optional().describe("list 一覧、cards カード、tiles 小さな札、inline 項目名と並べる1行（脇の列向き）、strip 分布の帯、compare 比較の表（2段のたどり方で、中間を列、その先を行にし、前の列からの増減と順番の変化を示す。ツアーの公演ごとのセットリストなど。sort で列の順を決める）"),
+  as: z.enum(LINK_STYLES).optional().describe("list 一覧、cards カード、tiles 小さな札、inline 項目名と並べる1行（脇の列向き）、strip 分布の帯、compare 比較の表（2段のたどり方で、中間を列、その先を行にし、前の列からの増減と順番の変化を示す。ツアーの公演ごとのセットリストなど。sort で列の順を決める）、tree 返信のツリー（1段のたどり方で、parent が指す相手の下に字下げして並べる。掲示板のレスなど。sort は同じ親を持つもの同士の順）"),
+  parent: ref.optional().describe("tree のとき、親を指すリレーション（返信先など）。相手のテーブルから同じテーブルへのもの"),
   strip_view: ref.optional().describe("strip のとき、全体の並びに使うビュー"),
   number: z.object({ by: ref.optional(), in: z.array(z.string()).max(30).optional() }).optional().describe("tiles に番号を付ける。by と in を指定すると、当てはまるものだけに付ける"),
   sort: z.object({ by: ref.describe("count（つながりの多い順）、title、または相手の項目"), dir: z.enum(["asc", "desc"]).default("asc") }).optional(),
@@ -266,6 +267,11 @@ export class Converter {
         }
         if (b.fallback) o.fallback = steps.length === 2 ? this.field(steps[0].table, b.fallback) : this.miss("fallback を使える2段のたどり方", []);
         if (b.show_total && steps.length !== 2) o.show_total = this.miss("show_total を使える2段のたどり方", []);
+        if (b.parent) {
+          const p = refOf(this.s, scope, b.parent)?.step;
+          o.parent = steps.length === 1 && p && p.table === p.from ? this.ref(scope, b.parent) : this.miss("parent に使える、同じテーブルへのリレーション", steps.length === 1 ? this.steps(steps[0].table).filter((x) => x.table === x.from).map((x) => stepName(this.s, x)) : []);
+        }
+        if (b.as === "tree" && !o.parent) { if (!b.parent) this.miss("tree の親を指す parent", []); return; }
         if (b.group_by) o.group_by = b.group_by === "via" ? (steps.length === 2 ? "via" : this.miss("via で分けられる2段のたどり方", [])) : this.ref(scope, b.group_by, "見出し");
         if (b.sort && !["count", "title"].includes(b.sort.by)) { const by = this.ref(scope, b.sort.by, "並べ替え"); o.sort = by && { ...b.sort, by }; }
         if (b.number) o.number = await this.cond(scope, b.number, "番号");
