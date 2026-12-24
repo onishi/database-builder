@@ -261,7 +261,9 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
       case "text": { const f = findField(s, r.table_id, x.field)!; return { type: "text", title: x.title ?? f.name, key: f.key, fold: x.fold, spoiler: !!f.config.spoiler, has: f.id in r.props, plain: f.type === "text" ? r.props[f.id] : undefined }; }
       case "images": {
         const fs = fieldsOf(s, r.table_id).filter((f) => f.type === "image" && r.props[f.id] && (x.field ? f.id === x.field : !x.only || x.only.includes(f.id)));
-        return { type: "images", cells: fs.map((f) => b.cell(f, r.props[f.id])) };
+        // URL先から埋める画像は、押したら取得元のページを開く
+        const from = (f: FieldDef) => { const u = f.config.fill_from && findField(s, r.table_id, f.config.fill_from); return u && u.type === "url" && !u.config.spoiler && r.props[u.id] ? { link: { url: r.props[u.id], label: u.name } } : {}; };
+        return { type: "images", cells: fs.map((f) => ({ ...b.cell(f, r.props[f.id]), ...from(f) })) };
       }
       case "map": return { type: "map", cells: fieldsOf(s, r.table_id).filter((f) => f.type === "location" && r.props[f.id]).map((f) => b.cell(f, r.props[f.id])) };
       case "neighbors": return {
