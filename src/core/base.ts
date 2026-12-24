@@ -17,7 +17,7 @@ export interface Env {
 
 export interface Ctx {
   env: Env;
-  user: { id: string; name: string; can_create_database: boolean };
+  user: { id: string; name: string; can_create_database: boolean; /** 最初の管理者。ほかの管理者を決められる */ is_owner?: boolean };
   actor: "human" | "ai";
   via: "web" | "mcp";
   connectionId?: string;
@@ -61,6 +61,7 @@ export async function dbUrl(ctx: Ctx, id: string): Promise<string> {
   return `${ctx.env.APP_ORIGIN}${dbPath((await ctx.env.DB.prepare("SELECT id, slug FROM databases WHERE id = ?").bind(id).first<Row>()) ?? { id })}`;
 }
 
+export const ROLE_NAMES: Record<Role, string> = { owner: "所有者", editor: "編集者", viewer: "閲覧者" };
 const RANK: Record<Role, number> = { viewer: 0, editor: 1, owner: 2 };
 
 /** 全操作の入口で必ず呼ぶ。参加していないデータベースは存在も明かさない。 */
@@ -71,6 +72,6 @@ export async function requireRole(ctx: Ctx, databaseId: string, need: Role, opts
     .bind(databaseId, ctx.user.id)
     .first<{ role: Role; deleted_at: string | null }>();
   if (!row || (row.deleted_at && !opts.allowDeleted)) throw notFound("データベース");
-  if (RANK[row.role] < RANK[need]) throw new AppError("forbidden", `この操作には${need}の役割が必要です`);
+  if (RANK[row.role] < RANK[need]) throw new AppError("forbidden", `この操作には${ROLE_NAMES[need]}（${need}）の役割が必要です`);
   return row.role;
 }

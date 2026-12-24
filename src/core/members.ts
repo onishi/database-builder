@@ -1,5 +1,5 @@
 /** 参加者と招待。画面だけで行い、MCPには出さない（SPEC 8.4） */
-import { AppError, invalid, newId, notFound, now, sha256, type Ctx, type Row } from "./base";
+import { AppError, invalid, newId, notFound, now, sha256, type Ctx, type Role, type Row } from "./base";
 
 export async function listMembers(ctx: Ctx, databaseId: string): Promise<Row> {
   const { DB } = ctx.env;
@@ -22,21 +22,38 @@ export async function revokeInvite(ctx: Ctx, databaseId: string, id: string): Pr
   if (!r.meta.changes) throw notFound("使う前の招待");
   return { revoked: true };
 }
-/** 所有者は必ず1人。所有者自身の役割は、引き継ぎでだけ変わる */
-export async function setMember(ctx: Ctx, databaseId: string, userId: string, role: "editor" | "viewer" | null): Promise<Row> {
-  const q = role ? ctx.env.DB.prepare("UPDATE members SET role = ? WHERE database_id = ? AND user_id = ? AND role <> 'owner'").bind(role, databaseId, userId) : ctx.env.DB.prepare("DELETE FROM members WHERE database_id = ? AND user_id = ? AND role <> 'owner'").bind(databaseId, userId);
-  if (!(await q.run()).meta.changes) throw notFound("変更できる参加者");
+/** 所有者は何人でもよいが、最後の1人は外すことも役割を下げることもできない。同時に行われても0人にならないよう、1つの文で確かめて変える */
+export async function setMember(ctx: Ctx, databaseId: string, userId: string, role: Role | null): Promise<Row> {
+  const { DB } = ctx.env;
+  const at = "WHERE database_id = ?1 AND user_id = ?2";
+  const keep = "(role <> 'owner' OR EXISTS (SELECT 1 FROM members o WHERE o.database_id = ?1 AND o.role = 'owner' AND o.user_id <> ?2))";
+  const q = role === "owner" ? DB.prepare(`UPDATE members SET role = 'owner' ${at}`).bind(databaseId, userId)
+    : role ? DB.prepare(`UPDATE members SET role = ?3 ${at} AND ${keep}`).bind(databaseId, userId, role)
+    : DB.prepare(`DELETE FROM members ${at} AND ${keep}`).bind(databaseId, userId);
+  if (!(await q.run()).meta.changes) {
+    if (await DB.prepare(`SELECT 1 FROM members ${at}`).bind(databaseId, userId).first()) throw invalid("所有者が1人もいなくなるため、変えられません。先にほかの人を所有者にしてください");
+    throw notFound("参加者");
+  }
   return role ? { user_id: userId, role } : { removed: true };
 }
-export async function transferOwner(ctx: Ctx, databaseId: string, userId: string): Promise<Row> {
-  if (userId === ctx.user.id) throw invalid("自分以外の参加者を選んでください");
-  // 1つのUPDATEで入れ替え、所有者が0人や2人になる瞬間を作らない
-  const r = await ctx.env.DB.prepare(
-    `UPDATE members SET role = CASE WHEN user_id = ?1 THEN 'owner' ELSE 'editor' END WHERE database_id = ?3 AND user_id IN (?1, ?2)
-     AND EXISTS (SELECT 1 FROM members WHERE database_id = ?3 AND user_id = ?1) AND EXISTS (SELECT 1 FROM members WHERE database_id = ?3 AND user_id = ?2 AND role = 'owner')`,
-  ).bind(userId, ctx.user.id, databaseId).run();
-  if (!r.meta.changes) throw notFound("引き継ぐ参加者");
-  return { owner: userId };
+
+/** 管理者（データベースを作れる人）を変えられるのは、最初の管理者だけ */
+const chief = (ctx: Ctx) => { if (!ctx.user.is_owner) throw new AppError("forbidden", "管理者を変えられるのは、最初の管理者だけです"); };
+const ACTIVE = "(u.can_create_database = 1 OR EXISTS (SELECT 1 FROM members m WHERE m.user_id = u.id))";
+/** 今使える人の一覧。参加先は件数だけを返し、自分が参加していないデータベースの名前は明かさない */
+export async function listUsers(ctx: Ctx): Promise<Row> {
+  chief(ctx);
+  const { results } = await ctx.env.DB.prepare(
+    `SELECT u.id, u.name, u.created_at, u.can_create_database AS admin, u.is_owner AS first, (SELECT count(*) FROM members m JOIN databases d ON d.id = m.database_id WHERE m.user_id = u.id AND d.deleted_at IS NULL) AS databases
+     FROM users u WHERE ${ACTIVE} ORDER BY u.is_owner DESC, u.can_create_database DESC, u.created_at`,
+  ).all<Row>();
+  return { users: results.map((u) => ({ ...u, admin: !!u.admin, first: !!u.first })) };
+}
+export async function setAdmin(ctx: Ctx, userId: string, admin: boolean): Promise<Row> {
+  chief(ctx);
+  const r = await ctx.env.DB.prepare(`UPDATE users AS u SET can_create_database = ? WHERE u.id = ? AND u.is_owner = 0 AND ${ACTIVE}`).bind(admin ? 1 : 0, userId).run();
+  if (!r.meta.changes) throw notFound("変更できる利用者");
+  return { user_id: userId, admin };
 }
 
 export async function findInvite(db: D1Database, by: { token?: string; id?: string }): Promise<Row | null> {

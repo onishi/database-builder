@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType } from
 import { createRoot } from "react-dom/client";
 import "./style.css";
 import { keepScroll, slugs, takeBoot } from "./data";
-import { A, call, DbCtx, navigate, Skeleton, Slide, State, Toasts, useAct, useLoad, useOp, usePath, useToast, when, type Row } from "./lib";
+import { A, call, DbCtx, navigate, op, Skeleton, Slide, State, Toasts, useAct, useLoad, useOp, usePath, useToast, when, type Row } from "./lib";
 import { NotesPage } from "./note";
 import { splitPath } from "../shared/route";
 import { menuHref, TableView } from "./page";
@@ -15,7 +15,7 @@ const DesignPage = late("DesignPage"), EditRecord = late("EditRecord"), EditTabl
 // 開いている間に新しい版が出て、前の版の部品がなくなっていたら、読み直して新しい版に移る
 addEventListener("vite:preloadError", () => { if (Date.now() - Number(sessionStorage.getItem("renewed") ?? 0) > 60_000) { sessionStorage.setItem("renewed", String(Date.now())); location.reload(); } });
 
-function Home() {
+function Home({ me }: { me: Row }) {
   const s = useOp("list_databases", {});
   const { act, busy } = useAct();
   const toast = useToast();
@@ -23,7 +23,7 @@ function Home() {
   const [up, setUp] = useState(false);
   useEffect(() => void (document.title = "database-builder"), []);
   return (
-    <main className="read"><div className="bar"><h1>データベース</h1><A className="btn" href="/account">AIの接続</A></div>
+    <main className="read"><div className="bar"><h1>データベース</h1>{me.user.is_owner && <A className="btn" href="/admins">管理者</A>}<A className="btn" href="/account">AIの接続</A></div>
       <State s={s}>
         <nav className="shelf big">{s.data?.databases.map((d: Row) => <A key={d.id} href={`/d/${d.slug ?? d.id}`} style={{ ["--accent" as string]: d.theme.accent }}><strong>{d.theme.icon} {d.name}</strong><small>{d.description}</small><span>{d.record_count}件</span></A>)}</nav>
         {!s.data?.databases.length && !s.data?.can_create && <p className="empty">参加しているデータベースはありません。</p>}
@@ -48,6 +48,18 @@ function Account({ me }: { me: Row }) {
         {s.data?.connections.map((c: Row) => { const have = c.scopes.split(" "); return <section className="panel" key={c.id}><header><h2>{c.client_name}</h2><button className="danger" onClick={() => confirm(`「${c.client_name}」の接続を切りますか？`) && run(() => call(`/api/connections/${c.id}`, { method: "DELETE" }), "接続を切りました")}>接続を切る</button></header>
           <p><small>接続：{when(c.created_at)}　最後に使用：{when(c.last_used_at) || "まだ"}</small></p><div className="checks">{SCOPES.map(([k, n]) => <label key={k}><input type="checkbox" checked={have.includes(k)} disabled={k === "read" || !have.includes(k)} onChange={() => run(() => call(`/api/connections/${c.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ scopes: have.filter((x: string) => x !== k) }) }), `「${n}」の権限を外しました`)} />{n}</label>)}</div></section>; })}
         <p className="hint">権限を増やすときは、接続を切ってからつなぎ直してください。Wagaya Auth からログアウトしても、AIの接続は切れません。</p></State></main>
+  );
+}
+
+/** データベースを作れる人を決める。最初の管理者だけが開ける */
+function Admins() {
+  const s = useLoad(() => op("list_users", {}), []);
+  const { act, busy } = useAct();
+  const set = (u: Row, admin: boolean) => confirm(admin ? `${u.name}さんを管理者にしますか？\n\n新しいデータベースを作れるようになります。ほかの人のデータベースが見えるようにはなりません。` : `${u.name}さんを管理者から外しますか？\n\n新しいデータベースは作れなくなります。参加中のデータベースと、そこでの役割は変わりません。`) && void act("set_admin", { user_id: u.id, admin }, { done: admin ? "管理者にしました" : "管理者から外しました", after: s.reload });
+  return (
+    <main className="read"><h1>管理者</h1><p>管理者は、新しいデータベースを作れます。作った人が、そのデータベースの所有者になります。データベースごとの役割は、それぞれの「設定」の参加者で決めます。</p>
+      <State s={s}><table className="grid"><tbody>{s.data?.users.map((u: Row) => <tr key={u.id}><th scope="row">{u.name}{u.first && "（自分）"}</th><td>{u.admin ? "管理者" : "利用者"}</td><td>参加 {u.databases}件・{when(u.created_at)}から</td><td className="act">{!u.first && <button className={u.admin ? "danger" : undefined} disabled={busy} onClick={() => set(u, !u.admin)}>{u.admin ? "管理者から外す" : "管理者にする"}</button>}</td></tr>)}</tbody></table>
+        <p className="hint">ここには、一度でも招待から参加して、今も使える人が並びます。新しい人は、先にどれかのデータベースへ招待してください。</p></State></main>
   );
 }
 
@@ -93,7 +105,7 @@ function Database({ id, at, rest, url }: { id: string; at: string; rest: string[
   else if (a === "notes") page = <NotesPage />;
   else if (a === "members") page = <main className="read"><Members /></main>;
   else if (!edit) page = <p className="empty">ページが見つかりません。</p>;
-  else if (!canEdit) page = <p className="empty">見るだけの参加者なので、編集はできません。</p>;
+  else if (!canEdit) page = <p className="empty">閲覧者なので、編集はできません。</p>;
   else page = b === "r" ? <EditRecord key={rest[2]} id={rest[2]} /> : b === "new" ? <EditRecord key={`new${rest[2]}`} tableKey={rest[2]} initialTitle={q.get("title") ?? ""} /> : b === "schema" ? <SchemaPage /> : b === "design" ? <DesignPage key={rest[2]} tab={rest[2] ?? "theme"} /> : b === "views" ? <ViewsPage /> : b === "history" ? <HistoryPage target={q.get("target")} source={q.get("source")} /> : b === "review" ? <ReviewPage /> : b === "sources" ? <SourcesPage /> : b === "trash" ? <TrashPage /> : b === "settings" ? <SettingsPage /> : <EditTable tableKey={b === "t" ? rest[2] : undefined} newTitle={q.get("new")} />;
   const other = edit ? (b === "r" ? `${base}/r/${rest[2]}` : b === "t" ? `${base}/t/${encodeURIComponent(rest[2])}` : base) : a === "r" ? `${base}/edit/r/${b}` : a === "t" ? `${base}/edit/t/${encodeURIComponent(b)}` : `${base}/edit`;
   return (
@@ -115,7 +127,7 @@ function App() {
   if (!me.data) return <main className="read"><State s={me}>{null}</State></main>;
   for (const [k, v] of Object.entries(me.data.slugs as Record<string, string>)) if (!slugs.has(k)) slugs.set(k, v);
   if (a === "d" && id) return <Database key={slugs.get(id) ?? id} id={slugs.get(id) ?? id} at={id} rest={rest} url={url} />;
-  return <><header className="top"><A className="name" href="/">database-builder</A><button onClick={() => fetch("/auth/logout", { method: "POST" }).then(() => (location.href = "/auth/login"))}>ログアウト</button></header>{a === "account" ? <Account me={me.data} /> : a ? <p className="empty">ページが見つかりません。</p> : <Home />}</>;
+  return <><header className="top"><A className="name" href="/">database-builder</A><button onClick={() => fetch("/auth/logout", { method: "POST" }).then(() => (location.href = "/auth/login"))}>ログアウト</button></header>{a === "account" ? <Account me={me.data} /> : a === "admins" && me.data.user.is_owner ? <Admins /> : a ? <p className="empty">ページが見つかりません。</p> : <Home me={me.data} />}</>;
 }
 const booted = takeBoot();
 keepScroll();

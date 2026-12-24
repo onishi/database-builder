@@ -2,7 +2,7 @@ import { z } from "zod";
 import { AppError, invalid, newId, notFound, now, requireRole, type Ctx, type Role, type Row, type Scope, databaseId, dbPath, dbUrl, SLUG } from "./base";
 import { applyDesign, designInput, menuOf, pageBlock, presentDesign, presentView, saver, stepName, titlesOf, topBlock, VIEW_KINDS, viewConfig } from "./design";
 import { fetchPage, imageType, safeFetch } from "./fetch";
-import { createInvite, listMembers, revokeInvite, setMember, transferOwner } from "./members";
+import { createInvite, listMembers, listUsers, revokeInvite, setAdmin, setMember } from "./members";
 import { myNotes, writeMyNote } from "./notes";
 import { purgeDatabase, purgeItems } from "./purge";
 import { matchTitles, readTable, writeTable } from "./table";
@@ -80,7 +80,7 @@ op({
   name: "create_database", title: "データベースを作る", scope: "schema", description: "題材ごとの新しいデータベースを作る。続けて update_schema でテーブルを足す。",
   shape: { name: z.string().trim().min(1).max(100), description: z.string().max(1000).optional() },
   async run(ctx, i) {
-    if (!ctx.user.can_create_database) throw new AppError("forbidden", "データベースを作る権限がありません");
+    if (!ctx.user.can_create_database) throw new AppError("forbidden", "データベースを作れるのは管理者だけです");
     const id = newId("db");
     const { DB } = ctx.env;
     await DB.batch([
@@ -266,10 +266,11 @@ op({
 op({ name: "list_members", title: "参加者", scope: "read", webOnly: true, description: "", shape: { database_id }, run: (ctx, i) => listMembers(ctx, i.database_id) });
 op({ name: "create_invite", title: "招待リンクを作る", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, role: z.enum(["editor", "viewer"]), days: z.number().int().min(1).max(30).default(7) }, run: (ctx, i) => createInvite(ctx, i.database_id, i.role, i.days) });
 op({ name: "revoke_invite", title: "招待を取り消す", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, invite_id: z.string() }, run: (ctx, i) => revokeInvite(ctx, i.database_id, i.invite_id) });
-op({ name: "update_member", title: "役割を変える", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, user_id: z.string(), role: z.enum(["editor", "viewer"]) }, run: (ctx, i) => setMember(ctx, i.database_id, i.user_id, i.role) });
+op({ name: "update_member", title: "役割を変える", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, user_id: z.string(), role: z.enum(["owner", "editor", "viewer"]) }, run: (ctx, i) => setMember(ctx, i.database_id, i.user_id, i.role) });
 op({ name: "remove_member", title: "参加者を外す", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, user_id: z.string() }, run: (ctx, i) => setMember(ctx, i.database_id, i.user_id, null) });
-op({ name: "transfer_owner", title: "所有者を引き継ぐ", scope: "schema", role: "owner", webOnly: true, description: "", shape: { database_id, user_id: z.string() }, run: (ctx, i) => transferOwner(ctx, i.database_id, i.user_id) });
 op({ name: "leave_database", title: "参加をやめる", scope: "schema", role: "viewer", webOnly: true, description: "", shape: { database_id }, run: (ctx, i) => setMember(ctx, i.database_id, ctx.user.id, null) });
+op({ name: "list_users", title: "利用者", scope: "read", webOnly: true, description: "", shape: {}, run: (ctx) => listUsers(ctx) });
+op({ name: "set_admin", title: "管理者を変える", scope: "schema", webOnly: true, description: "", shape: { user_id: z.string(), admin: z.boolean() }, run: (ctx, i) => setAdmin(ctx, i.user_id, i.admin) });
 op({ name: "purge_items", title: "完全に削除", scope: "destructive", role: "owner", webOnly: true, description: "", shape: { database_id, ids: z.array(z.string()).min(1).max(200) }, run: (ctx, i) => purgeItems(ctx, i.database_id, i.ids) });
 op({ name: "purge_database", title: "データベースを完全に削除", scope: "destructive", role: "owner", webOnly: true, allowDeleted: true, description: "", shape: { database_id, confirm_name: z.string() }, run: (ctx, i) => purgeDatabase(ctx, i.database_id, i.confirm_name) });
 
@@ -551,7 +552,7 @@ op({
 op({
   name: "import_database", title: "書き出しから作る", scope: "schema", shape: { data: z.record(z.string(), z.any()).describe("export_database の結果"), name: z.string().max(100).optional() }, description: "書き出したJSONから、新しいデータベースを作る。",
   run(ctx, i) {
-    if (!ctx.user.can_create_database) throw new AppError("forbidden", "データベースを作る権限がありません");
+    if (!ctx.user.can_create_database) throw new AppError("forbidden", "データベースを作れるのは管理者だけです");
     return importData(ctx, i.data, i.name);
   },
 });
