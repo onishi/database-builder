@@ -268,9 +268,30 @@ export function TopPage({ m }: { m: Row }) {
         <Finder targets={[{ kind: "all", label: "すべて" }, ...(find?.targets ?? [])]} />
       </header>
       {db.schema.tables.length === 0 && <p className="empty">まだテーブルがありません。<A href={`${db.base}/edit/schema`}>最初のテーブルを作る</A></p>}
-      {(find ? m.blocks.slice(1) : m.blocks).map((x: Row, i: number) => <TopBlock key={i} x={x} />)}
+      {besides(find ? m.blocks.slice(1) : m.blocks).map((xs, i) => xs.length > 1 ? <div key={i} className="abreast">{xs.map((x, j) => <TopBlock key={j} x={x} />)}</div> : <TopBlock key={i} x={xs[0]} />)}
     </main>
   );
+}
+/** 続けて置いた小さな順位表を、横に並べる1組にまとめる */
+function besides(xs: Row[]): Row[][] {
+  const out: Row[][] = [];
+  for (const x of xs.filter((y) => !y.items || y.items.length)) {
+    if (x.compact && out.at(-1)?.[0].compact) out.at(-1)!.push(x);
+    else out.push([x]);
+  }
+  return out;
+}
+/** 先頭の1件を大きく、残りを横長の画像で見せる */
+function Magazine({ items }: { items: Row[] }) {
+  const db = useDb();
+  const icon = db.schema.database.theme.icon;
+  return <div className="mag">{items.map((x, i) => {
+    const blank = <span className="noimg" aria-hidden>{icon || [...x.title][0]}</span>;
+    return <A key={x.id} className={i ? "piece" : "piece first"} style={paint(x.color)} href={href(db.base, x)}>
+      <div className="shot">{x.image ? <Img of={x.image} lazy={i > 0} instead={blank} /> : blank}</div>
+      <div>{x.mark && <span className="kick">{x.mark}</span>}<strong title={x.title}>{x.title}</strong>{i === 0 && x.summary && <p>{x.summary}</p>}
+        <small>{(x.cells ?? []).map((c: Row, k: number) => <span key={k}>{c.items ? `${c.items.map((y: Row) => y.title).join("、")}${c.total > c.items.length ? ` ほか${c.total - c.items.length}件` : ""}` : <Cell c={c} />}</span>)}</small></div></A>;
+  })}</div>;
 }
 /** 探す対象を選んでから探す。結果は一覧で開き、条件はURLに残る */
 function Finder({ targets }: { targets: Row[] }) {
@@ -302,12 +323,12 @@ function TopBlock({ x }: { x: Row }) {
       case "view": return <ViewBody m={x} items={x.items} />;
       case "search": return <Finder targets={x.targets} />;
       case "feature": return <>{x.text && <p>{x.text}</p>}<div className="cards">{x.items.map((y: Row) => <ItemCard key={y.id} x={y} sub={y.sub} />)}</div></>;
-      case "recent": return <div className="cards">{x.items.map((y: Row) => <ItemCard key={y.id} x={y} />)}</div>;
-      case "ranking": return <ol className="rank">{x.items.map((y: Row) => <li key={y.id}><A href={`${base}/r/${y.id}`}>{y.title}</A><em>{y.count}</em>{x.universe.length ? <Strip all={x.universe} on={(i) => y.on.includes(i)} label={y.title} /> : <span className="meter"><span style={{ width: `${(y.count / max) * 100}%` }} /></span>}</li>)}</ol>;
+      case "recent": return x.as === "magazine" ? <Magazine items={x.items} /> : <div className="cards">{x.items.map((y: Row) => <ItemCard key={y.id} x={y} />)}</div>;
+      case "ranking": return <ol className={x.compact ? "rank small" : "rank"}>{x.items.map((y: Row) => <li key={y.id}><A href={`${base}/r/${y.id}`}>{y.title}</A><em>{y.count}</em>{x.universe.length ? <Strip all={x.universe} on={(i) => y.on.includes(i)} label={y.title} /> : <span className="meter"><span style={{ width: `${(y.count / max) * 100}%` }} /></span>}</li>)}</ol>;
       case "choices": return <nav className="tiles">{x.items.map((y: Row) => <A key={y.value} className={`tile${y.color ? " has" : ""}`} style={paint(y.color)} href={`${base}/t/${encodeURIComponent(x.table)}?${x.view ? `v=${x.view}&` : ""}f=${x.field}:${y.value}`}><span>{y.name}</span><em>{y.count}</em></A>)}</nav>;
       default: return <div className="cards">{x.items.map((y: Row) => <ItemCard key={y.id} x={y} sub={y.sub} />)}</div>;
     }
   };
-  return <section className="block">{x.title && <h2>{x.more ? <A href={`${base}/t/${encodeURIComponent(x.more.table)}?v=${x.more.view}`}>{x.title}</A> : x.title}{x.more && <small>{x.total}</small>}</h2>}{body()}</section>;
+  return <section className="block">{x.title && <h2>{x.more ? <A href={`${base}/t/${encodeURIComponent(x.more.table)}?v=${x.more.view}`}>{x.title}</A> : x.title}{x.more && <small>{x.total}</small>}{x.all && <A className="all" href={`${base}/t/${encodeURIComponent(x.all.table)}?v=${x.all.view}`}>すべて見る</A>}</h2>}{body()}</section>;
 }
 export const menuHref = (base: string, m: Row) => (m.record ? `${base}/r/${m.record}` : `${base}/t/${encodeURIComponent(m.table)}${m.view ? `?v=${m.view}` : ""}`);
