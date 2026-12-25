@@ -104,7 +104,7 @@ function MarkdownInput({ id, v, set, recordId, rows = 6 }: { id: string; v: stri
   return (
     <div className="md">
       <div className="tabs"><button type="button" aria-current={html === null ? "page" : undefined} onClick={() => setHtml(null)}>書く</button><button type="button" aria-current={html !== null ? "page" : undefined} onClick={async () => setHtml((await op("render_markdown", { database_id: db.id, text: v, record_id: recordId })).html)}>プレビュー</button></div>
-      {html === null ? <textarea id={id} rows={rows} value={v} onChange={(e) => set(e.target.value)} placeholder="Markdownで書けます。登録済みの名前は自動でリンクになります。[[名前]] で明示もできます。" /> : <div className="preview"><Prose html={html || "<p>（空）</p>"} /></div>}
+      {html === null ? <textarea id={id} rows={rows} value={v} onChange={(e) => set(e.target.value)} placeholder="Markdownで書けます。登録済みの名前は自動でリンクになります。[[名前]] で明示もできます。```mermaid で図も書けます。" /> : <div className="preview"><Prose html={html || "<p>（空）</p>"} /></div>}
     </div>
   );
 }

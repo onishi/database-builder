@@ -26,7 +26,7 @@ export const recordInput = z.object({
   reading: z.string().max(300).optional(),
   aliases: z.array(z.union([z.string().max(300), z.object({ name: z.string().max(300), autolink: z.boolean() })])).max(50).optional(),
   summary: z.string().max(500).optional(),
-  body: z.string().max(300_000).optional().describe("Markdown。登録済みの用語は自動でリンクになる。[[名前]] や [[テーブル:名前|表示名]] で明示もできる"),
+  body: z.string().max(300_000).optional().describe("Markdown。登録済みの用語は自動でリンクになる。[[名前]] や [[テーブル:名前|表示名]] で明示もできる。```mermaid のコードブロックは図（Mermaid）になる"),
   autolink: z.boolean().optional(),
   values: values.optional(),
   links: z.array(linkInput).max(300).optional(),

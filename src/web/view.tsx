@@ -3,6 +3,7 @@ import { aim, unaim } from "./data";
 import { A, Cover, Ext, Img, LoadMore, navigate, op, ownPath, relationsFor, State, tableOf, useAct, useDb, useLoad, useOp, useTyped, when, type Row } from "./lib";
 import { RecordPage, TopPage } from "./page";
 import { pageInput } from "../shared/route";
+import { drawDiagrams } from "./diagram";
 
 export const columnName = (s: Row, t: Row, key: string): string => t.fields.find((x: Row) => x.key === key)?.name ?? relationsFor(s, t).find((x) => x.rel.key === key || x.rel.id === key || x.label === key)?.label ?? key;
 export const defaultColumns = (s: Row, t: Row): string[] => [...t.fields.filter((f: Row) => !["markdown", "image"].includes(f.type)).map((f: Row) => f.key), ...relationsFor(s, t).filter((x) => x.dir === "out").map((x) => x.rel.key)].slice(0, 6);
@@ -54,6 +55,7 @@ export function Prose({ html, record, onPinned }: { html: string; record?: Row; 
   const [pop, setPop] = useState<{ x: number; y: number; items?: Row[]; card?: Row; pin?: { surface: string; manual: boolean; field: string } } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => drawDiagrams(box.current!), [own]);
   const at = (el: Element) => {
     const [a, b] = [el.getBoundingClientRect(), box.current!.getBoundingClientRect()];
     return { x: Math.max(0, Math.min(a.left - b.left, b.width - 290)), y: a.bottom - b.top + 6 };

@@ -32,7 +32,7 @@ flowchart LR
 | `src/worker/auth.ts`、`users.ts` | wagaya-authでのログイン、OAuthゲートウェイ、使える人の判定 |
 | `src/worker/mcp.ts` | 操作の一覧からMCPツールを作る |
 | `src/shared` | 画面とサーバーの両方で使う処理。自動リンク、文字の正規化、貼り付けの解析、URLの解釈 |
-| `src/web` | 画面。`main.tsx`が入口、`view.tsx`と`page.tsx`が閲覧、`editing.tsx`から先が編集（別ファイルに分けて後から読む） |
+| `src/web` | 画面。`main.tsx`が入口、`view.tsx`と`page.tsx`が閲覧、`editing.tsx`から先が編集（別ファイルに分けて後から読む）。`diagram.ts`は本文のMermaidを図にする（図があるときだけ読み込む） |
 
 閲覧ページの中身は`page.ts`がサーバーで組み立てる。画面はそれを描き、MCPの`preview_page`は同じものを文章にして返す。
 
