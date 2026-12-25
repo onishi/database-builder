@@ -473,7 +473,12 @@ export async function topPage(db: D1Database, s: Schema): Promise<Row> {
         const v = findView(s, x.view);
         const f = findField(s, v.table_id, x.date)!;
         const past = x.when !== "future";
-        const { rows } = await listRecords(db, s, { table: v.table_id, filters: [...(usable(s, v).filters ?? []), { field: f.id, op: past ? "lte" : "gt", value: today }] as any, sort: [{ field: f.id, dir: past ? "desc" : "asc" }], limit: x.limit ?? 8, offset: 0, light: true });
+        const filters = usable(s, v).filters ?? [];
+        // 件数は「すべて見る」で開く一覧と同じ数にする（日付のないものや先の日付のものも入る）
+        const [{ rows }, all] = await Promise.all([
+          listRecords(db, s, { table: v.table_id, filters: [...filters, { field: f.id, op: past ? "lte" : "gt", value: today }] as any, sort: [{ field: f.id, dir: past ? "desc" : "asc" }], limit: x.limit ?? 8, offset: 0, light: true }),
+          x.as === "magazine" ? listRecords(db, s, { table: v.table_id, filters: filters as any, limit: 1, offset: 0, light: true }) : undefined,
+        ]);
         const extra = ((x.with ?? []) as string[]).map((k) => ({ field: findField(s, v.table_id, k), step: stepOf(s, v.table_id, k) })).filter((y) => (y.field ? !y.field.config.spoiler : y.step));
         const edges = await loadEdges(db, [{ ids: rows.map((r) => r.id), steps: extra.flatMap((y) => (!y.field && y.step ? [y.step] : [])) }]);
         const cellOf = (r: Lite, y: (typeof extra)[number]) => {
@@ -482,7 +487,7 @@ export async function topPage(db: D1Database, s: Schema): Promise<Row> {
           return es.length ? { label: stepLabel(y.step!), items: es.slice(0, 4).map((e) => b.item(e.row)), total: es.length } : undefined;
         };
         return {
-          type: "recent", title: x.title ?? (past ? "新しいもの" : "これから"), ...(x.as === "magazine" ? { as: x.as, all: { table: b.tables.get(v.table_id)!.key, view: v.id } } : {}),
+          type: "recent", title: x.title ?? (past ? "新しいもの" : "これから"), ...(all ? { as: x.as, all: { table: b.tables.get(v.table_id)!.key, view: v.id, total: all.total } } : {}),
           items: rows.map((r) => ({ ...b.item(r), cells: [b.cell(f, r.props[f.id]), ...extra.map((y) => cellOf(r, y))].filter(Boolean) })),
         };
       }
