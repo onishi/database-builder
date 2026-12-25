@@ -470,7 +470,7 @@ async function spoiled(db: D1Database, s: Schema, table: Row | undefined, terms:
 }
 
 /** 絞り込みの条件をSQLにする */
-async function conditions(db: D1Database, s: Schema, q: Find): Promise<{ table?: Row; where: string; binds: unknown[] }> {
+export async function conditions(db: D1Database, s: Schema, q: Find): Promise<{ table?: Row; where: string; binds: unknown[] }> {
   const table = q.table ? findTable(s, q.table) : undefined;
   const where = ["r.database_id = ?", "r.deleted_at IS NULL"];
   const binds: unknown[] = [s.database.id];

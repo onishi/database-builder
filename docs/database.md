@@ -41,6 +41,7 @@ erDiagram
     users ||--o{ user_notes : ""
     records ||--o{ user_notes : ""
     records ||--o{ page_fetches : ""
+    records ||--o{ todo_skips : ""
 ```
 
 ## 共通の決まり
@@ -79,7 +80,7 @@ erDiagram
 
 | テーブル | 列 | 決まり |
 | --- | --- | --- |
-| `databases` | `id`, `name`, `description`, `theme`, `settings`, `deleted_at?`, `revision`, `created_at`, `design`, `slug?` | `slug`は全体で一意。`revision`は書き込みごとに1進む。`settings`は予備で、今は使っていない |
+| `databases` | `id`, `name`, `description`, `theme`, `settings`, `deleted_at?`, `revision`, `created_at`, `design`, `slug?` | `slug`は全体で一意。`revision`は書き込みごとに1進む。`settings`は運用の手引き（`guide`）と完成の条件（`rules`）を持つ。条件の中の項目はIDで持つ |
 | `members` | `database_id`, `user_id`, `role` | 主キーは`(database_id, user_id)`。`role`は`owner` / `editor` / `viewer` |
 | `invites` | `id`, `database_id`, `role`, `token_hash`, `created_by`, `created_at`, `expires_at`, `used_by?`, `used_at?`, `revoked_at?` | `role`は`editor`か`viewer`だけ。リンクのトークンはハッシュだけを持つ |
 | `user_notes` | `user_id`, `record_id`, `database_id`, `rating?`, `dates`, `memo`, `updated_at` | 主キーは`(user_id, record_id)`。`rating`は1〜5。履歴の対象外 |
@@ -112,6 +113,7 @@ erDiagram
 | `citations` | `id`, `database_id`, `source_id`, `snapshot_id`, `change_set_id`, `record_id?`, `relation_id?`, `target_key`, `quote`, `value?`, `verification`, `adopted`, `created_at` | `target_key`はフィールドID、`title`などの共通属性、つながり自体なら`_`。`verification`は`verified` / `unverified` / `mismatch` |
 | `review_items` | `id`, `database_id`, `record_id?`, `relation_id?`, `target_key?`, `kind`, `detail`, `change_set_id?`, `created_at`, `resolved_at?`, `resolved_by?` | `kind`は`maybe_duplicate` / `name_only` / `unverified` / `value_conflict` / `field_candidate`。未入力の必須項目は保存せず、一覧を開いたときに調べる |
 | `page_fetches` | `record_id`, `field_id`, `database_id`, `url`, `status`, `error?`, `fetched_at` | 主キーは`(record_id, field_id)`。`status`は`found` / `blocked` / `none` / `refused` / `failed`。URL先から画像を埋めた最後の結果。履歴と書き出しの対象外 |
+| `todo_skips` | `database_id`, `rule_id`, `record_id`, `reason`, `user_id`, `created_at` | 主キーは`(database_id, rule_id, record_id)`。完成の条件から外したレコードと理由。履歴の対象外。書き出しには含める |
 
 ### 履歴
 
@@ -120,7 +122,7 @@ erDiagram
 | `change_sets` | `id`, `database_id`, `user_id`, `mcp_connection_id?`, `actor`, `via`, `summary`, `source_id?`, `idempotency_key?`, `result?`, `reverts?`, `created_at` | `actor`は`human` / `ai` / `import`、`via`は`web` / `mcp`。`(user_id, idempotency_key)`で一意 |
 | `changes` | `id`（連番）, `change_set_id`, `database_id`, `target_type`, `target_id`, `before?`, `after` | 変わった項目だけを持つ。`before`がNULLなら新規作成 |
 
-`changes`の`target_type`は`database` / `table` / `field` / `relation_type` / `record` / `relation` / `view`。`props`、`origins`、`design`は、`props.fld_…`のように項目ごとに分けて記録する。これにより値1つだけを取り消せる。
+`changes`の`target_type`は`database` / `table` / `field` / `relation_type` / `record` / `relation` / `view`。`props`、`origins`、`design`、`settings`は、`props.fld_…`のように項目ごとに分けて記録する。これにより値1つだけを取り消せる。
 
 ## 索引
 
@@ -248,5 +250,6 @@ erDiagram
 | `0003_sharing.sql` | `invites`、`user_notes` |
 | `0004_slug.sql` | `databases.slug` |
 | `0005_page_fetches.sql` | `page_fetches` |
+| `0006_todo_skips.sql` | `todo_skips` |
 
 列を足すときは、マイグレーションのほかに次も直す：`src/core/tx.ts`の`ENTITIES`（履歴と取り消し）、`src/core/portable.ts`の`TABLES`（書き出し）、`src/core/purge.ts`（完全削除）、この文書。

@@ -310,7 +310,7 @@ describe("権限", () => {
     const { OPS } = await import("../src/core/ops");
     for (const o of OPS.values()) {
       if (!("database_id" in o.input.shape)) continue;
-      const guess: Row = { database_id: db, ids: [id], records: [{ id, title: "x" }], operations: [{ op: "add_table", name: "x" }], url: "https://example.com/a.png", confirm_name: "MCU辞典", keep_id: id, drop_id: id, source: { title: "x" }, citation_id: "x", source_id: "x", view_id: "x", page: "top", change_set_id: "x", text: "x", table: "works", titles: ["秘密"], rows: [{ id, cells: { 名前: "x" } }], query: "秘密", record_id: id, field: "title", quote: "x", role: "viewer", invite_id: "x", user_id: c.user.id };
+      const guess: Row = { database_id: db, ids: [id], records: [{ id, title: "x" }], operations: [{ op: "add_table", name: "x" }], url: "https://example.com/a.png", confirm_name: "MCU辞典", keep_id: id, drop_id: id, source: { title: "x" }, citation_id: "x", source_id: "x", view_id: "x", page: "top", change_set_id: "x", text: "x", table: "works", titles: ["秘密"], rows: [{ id, cells: { 名前: "x" } }], query: "秘密", record_id: id, field: "title", quote: "x", role: "viewer", invite_id: "x", user_id: c.user.id, rule: "x", reason: "x" };
       await expect(o.run(other, guess), o.name).rejects.toMatchObject({ code: "not_found" });
     }
     const mine = await mcu(other);
