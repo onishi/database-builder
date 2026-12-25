@@ -1,6 +1,6 @@
 # 実装の構成
 
-2026-12-25時点の実装。何を作るかは[SPEC.md](../SPEC.md)、データの持ち方は[database.md](database.md)、選んだ理由は[decisions/](decisions/)にある。
+2026-12-25時点の実装。何を作るかは[spec.md](spec.md)、データの持ち方は[database.md](database.md)、選んだ理由は[decisions/](decisions/)にある。
 
 ## コードの地図
 

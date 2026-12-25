@@ -6,10 +6,10 @@
 
 | 文書 | 内容 |
 | --- | --- |
-| [SPEC.md](SPEC.md) | 仕様。何を、どういう決まりで作るか |
+| [docs/spec.md](docs/spec.md) | 仕様。何を、どういう決まりで作るか |
 | [docs/database.md](docs/database.md) | データベースの設計。テーブル、索引、JSONの形、書き込みと削除の流れ |
 | [docs/architecture.md](docs/architecture.md) | 実装の構成。コードの地図、操作とMCPツールの一覧、URL、設定値 |
-| [ROADMAP.md](ROADMAP.md) | 開発計画と、今の状況 |
+| [docs/roadmap.md](docs/roadmap.md) | 開発計画と、今の状況 |
 | [docs/decisions/](docs/decisions/) | 選んだ理由と、確認の記録 |
 
 ## 開発

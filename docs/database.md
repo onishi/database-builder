@@ -1,6 +1,6 @@
 # データベースの設計
 
-2026-12-25時点の実装。考え方は[SPEC.md](../SPEC.md)の4章と5章、列の正本は[migrations/](../migrations/)にある。
+2026-12-25時点の実装。考え方は[spec.md](spec.md)の4章と5章、列の正本は[migrations/](../migrations/)にある。
 
 ## 保存先
 
