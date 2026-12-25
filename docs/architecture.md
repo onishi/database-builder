@@ -24,7 +24,7 @@ flowchart LR
 | `src/core/records.ts` | レコードとつながりの読み書き、検索、絞り込み、統合、バックリンク |
 | `src/core/import.ts`、`fetch.ts` | 出典つきの取り込み、安全なURL取得と引用の照合 |
 | `src/core/fill.ts` | URL先の`og:image`から画像の項目を埋める |
-| `src/core/guide.ts` | 運用の手引きと完成の条件。残りの作業を数える |
+| `src/core/guide.ts` | 運用（ルール、ゴール、ルーチン）。ゴールまでのタスクを数える |
 | `src/core/history.ts`、`purge.ts`、`portable.ts` | 履歴と取り消し、完全削除、書き出しと読み込み |
 | `src/core/design.ts`、`page.ts`、`compare.ts`、`tree.ts` | 見せ方の設定、閲覧ページの組み立て、並びの比較、返信のツリー |
 | `src/core/members.ts`、`notes.ts`、`table.ts` | 参加者と招待、個人の記録、表としての読み書き |
@@ -54,7 +54,7 @@ flowchart LR
 | 範囲 | 操作 |
 | --- | --- |
 | `read` | `list_databases`、`get_schema`、`get_todo`、`search_records`、`query_view`、`get_records`、`match_titles`、`list_trash`、`get_my_notes`、`list_sources`、`list_review_items`、`get_design`、`preview_page`、`list_changes`、`export_database`、`search_address`（編集者以上） |
-| `write` | `write_records`、`merge_records`、`restore_items`、`import_with_sources`、`adopt_citation`、`add_citation`、`update_source`、`resolve_review_items`、`add_image`、`fill_from_url`、`skip_todo`、`update_views`、`update_design`、`revert_changes`、`write_my_note`（閲覧者も可） |
+| `write` | `write_records`、`merge_records`、`restore_items`、`import_with_sources`、`adopt_citation`、`add_citation`、`update_source`、`resolve_review_items`、`add_image`、`fill_from_url`、`skip_todo`、`finish_routine`、`update_views`、`update_design`、`revert_changes`、`write_my_note`（閲覧者も可） |
 | `schema` | `create_database`と`import_database`（管理者だけ）、`update_database`（URLの名前は所有者だけ）、`update_schema`、`update_guide`と`restore_database`（所有者だけ） |
 | `destructive` | `delete_records`、`delete_schema_items`、`delete_database`（所有者だけ） |
 
@@ -81,7 +81,7 @@ flowchart LR
 | `search_records`、`query_view` | 1ページ200件（既定50件） |
 | `get_records` | 50件 |
 | `get_todo` | 50件（既定20件） |
-| 運用の手引き、完成の条件 | 1万文字、20個 |
+| ルール、ゴール、ルーチン | 1万文字、20個（進め方は3,000文字）、20個（手順は5,000文字） |
 | 画像 | 10MB。PNG、JPEG、WebP、GIF、AVIF |
 | 書き出しのZIP | 画像の合計60MB |
 | 読み込むファイル | 70MB |

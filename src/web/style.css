@@ -129,6 +129,7 @@ a[target="_blank"]:not(:has(img, .broken))::after { content: "\2060\2197\FE0E"; 
 .design .part > summary { flex-wrap: wrap; } .design .part > summary > span { flex: 1 1 9rem; min-width: 0; } .design .part > summary select { max-width: 11rem; }
 .design fieldset, .design .part > div > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .block + .block > :is(.cards, .shelf):first-child { margin-top: 1.4rem; }
+.guide .pre { white-space: pre-wrap; } @media (max-width: 600px) { .guide .grid :is(th, td) { padding-inline: .3rem; } .guide .grid td button { padding-inline: .5rem; } } .guide .part small { display: block; color: var(--sub); font-weight: 400; } .guide h2:not(:first-child) { margin-top: 1.8rem; }
 .guide td button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); font-weight: 700; } .todo { list-style: none; margin: 0; padding: 0; } .todo li { display: flex; gap: .8rem; align-items: center; padding: .5rem 0; border-top: 1px solid var(--line); } .todo li > div { flex: 1; min-width: 0; } .todo small { display: block; color: var(--sub); } .todo button { flex: none; }
 .guide fieldset, .guide .part > div > * { min-width: 0; max-width: 100%; box-sizing: border-box; } .guide .rowline { flex-wrap: wrap; } .guide .rowline > select, .guide .rowline > input { flex: 1 1 9rem; min-width: 0; width: auto; }
 .diagram { margin: 1em 0; overflow-x: auto; } .diagram svg { display: block; max-width: 100%; height: auto; margin: 0 auto; } .diagram.err { color: var(--sub); font-size: .85rem; margin-bottom: .3rem; }

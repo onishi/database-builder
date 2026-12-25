@@ -6,7 +6,7 @@ import { flatten, getPath, same, setPath, type EntityType, type Schema, type Tx 
 
 const LABELS: Record<string, string> = {
   slug: "URLの名前", title: "タイトル", reading: "ふりがな", summary: "短い説明", body: "本文", aliases: "別名", pins: "リンクの行き先", autolink: "自動リンク", deleted_at: "削除", merged_into: "統合先",
-  name: "名前", description: "説明", key: "key", type: "型", config: "設定", required: "必須", position: "並び順", title_template: "タイトルの自動生成", theme: "テーマ", settings: "設定", "settings.guide": "運用の手引き", "settings.rules": "完成の条件", "design.menu": "メニュー", "design.top": "トップの構成",
+  name: "名前", description: "説明", key: "key", type: "型", config: "設定", required: "必須", position: "並び順", title_template: "タイトルの自動生成", theme: "テーマ", settings: "設定", "settings.guide": "ルール", "settings.rules": "ゴール", "settings.routines": "ルーチン", "design.menu": "メニュー", "design.top": "トップの構成",
   from_id: "起点", to_id: "相手", kind: "種類", inverse_name: "逆からの名前", to_single: "相手は1件まで", from_single: "起点は1件まで", ordered: "順序つき", allow_duplicates: "重複を許可",
 };
 const labelOf = (s: Schema, k: string) => (k.startsWith("props.") ? (s.fields.find((f) => f.id === k.slice(6))?.name ?? "削除されたフィールド") : k.startsWith("design.page.") ? `ページの構成（${s.tables.find((t) => t.id === k.slice(12))?.name ?? "削除されたテーブル"}）` : k.startsWith("design.colors.") ? `色分け（${s.fields.find((f) => f.id === k.slice(14))?.name ?? "削除されたフィールド"}）` : (LABELS[k] ?? k));
