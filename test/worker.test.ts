@@ -107,6 +107,25 @@ describe("HTTP", () => {
     expect((await open(path)).text).toBe("<html>画面</html>");
     expect((await open("/assets/old.js", c.user.id)).r.headers.get("cache-control")).toBe("no-store");
   });
+  it("1ページを開くとき、定義は1回だけ読む。名前のURLでも、参加していない人には中身を添えない", async () => {
+    const c = await makeCtx(), other = await makeCtx();
+    const id = await mcu(c);
+    const slug = `once-${Date.now()}`;
+    await run(c, "update_database", { database_id: id, slug });
+    const w = await run(c, "write_records", { database_id: id, records: [{ table: "works", title: "一度だけ" }] });
+    const ASSETS = { fetch: async () => new Response("<html>画面</html>") } as unknown as Fetcher;
+    const heads = { [c.user.id]: await session(c.user.id), [other.user.id]: await session(other.user.id) };
+    let reads = 0;
+    const DB = new Proxy(env.DB, { get: (t, k) => (k === "prepare" ? (q: string) => { if (/FROM relation_types WHERE database_id/.test(q)) reads++; return t.prepare(q); } : typeof (t as any)[k] === "function" ? (t as any)[k].bind(t) : (t as any)[k]) });
+    const open = async (path: string, user: string) => { reads = 0; return (await req(path, { headers: heads[user] }, { ASSETS, DB })).text(); };
+    for (const path of [`/${slug}`, `/${slug}/t/works`, `/${slug}/r/${w.records[0].id}`]) {
+      const data = JSON.parse(/id="boot">(.*)<\/script>/s.exec(await open(path, c.user.id))![1]);
+      expect([data.schema.database.id, !!data.page, reads]).toEqual([id, true, 1]);
+      const no = await open(path, other.user.id);
+      expect(no).not.toContain("一度だけ");
+      expect(no).not.toContain("MCU辞典");
+    }
+  });
   it("開発用ログインは本番のホスト名では働かない", async () => {
     const r = await req("/auth/login", {}, { DEV_LOGIN: "1" });
     expect(r.headers.get("set-cookie") ?? "").not.toContain("session");

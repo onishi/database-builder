@@ -302,6 +302,29 @@ describe("一覧とトップ", () => {
     expect(choices.items.map((x: Row) => [x.name, x.count])).toEqual([["第1章", 2], ["第2章", 1]]);
     expect(tables.items.map((x: Row) => x.label)).toEqual(["作品", "主役の紹介"]);
   });
+  it("つながりの多い順に、ごみ箱の相手を数えず、つながりのないものは並べない", async () => {
+    const { c, db, id } = await sample();
+    await run(c, "write_records", { database_id: db, records: [{ table: "chars", title: "出番なし" }] });
+    await run(c, "update_views", { database_id: db, save: [{ table: "chars", name: "人物", kind: "table", config: { sort: [{ field: "登場作品", dir: "desc" }], counts: ["登場作品"] } }] });
+    await run(c, "update_design", { database_id: db, top: [{ type: "ranking", view: "人物", by: "登場作品", limit: 10 }] });
+    const rank = async () => (await load(c, db, { page: "top" })).blocks[0].items.map((x: Row) => [x.title, x.count]);
+    expect(await rank()).toEqual([["主役", 3], ["相棒", 2], ["敵役", 1]]);
+    await run(c, "delete_records", { database_id: db, ids: [id.w1, id.w3] });
+    // 主役と相棒は同じ1件になり、名前の順。敵役は相手がなくなって消える
+    expect((await rank()).sort()).toEqual([["主役", 1], ["相棒", 1]].sort());
+    const list = (await load(c, db, { page: "view", table: "chars", view: "人物" })).items;
+    expect(list.map((x: Row) => x.counts[0])).toEqual([1, 1, 0, 0]);
+  });
+  it("前後のレコードは、一覧の並びと絞り込みに従う", async () => {
+    const { c, db, id, view } = await sample();
+    await run(c, "update_views", { database_id: db, save: [{ table: "works", name: "第1章だけ", kind: "table", config: { sort: [{ field: "released", dir: "desc" }], filters: [{ field: "章", op: "eq", value: "第1章" }] } }] });
+    await run(c, "update_design", { database_id: db, pages: [{ table: "作品", page: { side: [{ type: "neighbors", views: ["公開順", "第1章だけ"] }] } }] });
+    const rows = async (x: string) => (await load(c, db, { page: "record", record_id: x })).side.find((y: Row) => y.type === "neighbors").rows.map((y: Row) => [y.label, y.no, y.total, y.prev?.title, y.next?.title]);
+    expect(await rows(id.w2)).toEqual([["公開順", 2, 3, "一作目", "三作目"], ["第1章だけ", 1, 2, undefined, "一作目"]]);
+    expect(await rows(id.w3)).toEqual([["公開順", 3, 3, "二作目", undefined]]);
+    const all = (await load(c, db, { page: "view", table: "works", view })).items.map((x: Row) => x.title);
+    expect(all).toEqual(["一作目", "二作目", "三作目"]);
+  });
   it("つながりの多い順を、最近の分だけで数える", async () => {
     const { c, ai, db } = await sample();
     const day = (n: number) => new Date(Date.now() + 9 * 3600_000 - n * 86400_000).toISOString().slice(0, 10);

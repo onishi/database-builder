@@ -1,5 +1,5 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
-import { AppError, invalid, originsOf, requireRole, withOrigin, type Ctx, type Row } from "../core/base";
+import { AppError, databaseId, invalid, originsOf, requireRole, withOrigin, type Ctx, type Row } from "../core/base";
 import { OPS, saveImage } from "../core/ops";
 import { exportData, exportZip, importData } from "../core/portable";
 import { authorize, currentUser, invite, login, loginCallback, logout, oauthCallback, SCOPES, type McpProps, type WorkerEnv } from "./auth";
@@ -82,13 +82,14 @@ const meOf = async (env: WorkerEnv, user: Ctx["user"]): Promise<Row> => {
 /** 最初の表示に要るもの。読めなかったものは入れず、画面が自分で読んでエラーを出す */
 async function boot(request: Request, env: WorkerEnv, url: URL): Promise<Row | undefined> {
   const ms: Record<string, number> = {};
-  const user = await timed(ms, "auth", currentUser(env, request));
-  if (!user) return;
-  const ctx: Ctx = { env, user, actor: "human", via: "web", scopes: new Set(SCOPES) };
-  const read = (name: string, input: Row) => timed(ms, name, OPS.get(name)!.run(ctx, input)).catch(() => undefined);
   const db = dbRoute(url.pathname);
-  const input = db && pageInput(db.ref, db.rest, url.searchParams);
-  const [me, databases, schema, page] = await Promise.all([timed(ms, "me", meOf(env, user)), splitPath(url.pathname).length ? undefined : read("list_databases", {}), db ? read("get_schema", { database_id: db.ref }) : undefined, input ? read("load_page", input) : undefined]);
+  // URLの名前からIDを引くだけは、ログインの確認と同時に行う。中身は確認が済んでから読む
+  const [user, id] = await Promise.all([timed(ms, "auth", currentUser(env, request)), db && databaseId(env.DB, db.ref)]);
+  if (!user) return;
+  const ctx: Ctx = { env, user, actor: "human", via: "web", scopes: new Set(SCOPES), schemas: new Map() };
+  const read = (name: string, input: Row) => timed(ms, name, OPS.get(name)!.run(ctx, input)).catch(() => undefined);
+  const input = db && pageInput(id!, db.rest, url.searchParams);
+  const [me, databases, schema, page] = await Promise.all([timed(ms, "me", meOf(env, user)), splitPath(url.pathname).length ? undefined : read("list_databases", {}), db ? read("get_schema", { database_id: id }) : undefined, input ? read("load_page", input) : undefined]);
   return { me, databases, schema, page, ms };
 }
 

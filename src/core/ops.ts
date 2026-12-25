@@ -10,11 +10,11 @@ import { purgeDatabase, purgeItems } from "./purge";
 import { matchTitles, readTable, writeTable } from "./table";
 import { getChange, listChanges, revertChanges } from "./history";
 import { addCitation, adoptCitation, importInput, importWithSources } from "./import";
-import { pageText, recordPage, topPage, viewPage } from "./page";
+import { pageText, recordPage, recordRow, topPage, viewPage } from "./page";
 import { exportData, importData } from "./portable";
 import { deleteRecords, filterInput, getRecords, listRecords, loadDictionary, mergeRecords, presentRecords, recordInput, restoreItems, sortInput, writeRecords } from "./records";
 import { applySchema, deleteSchemaItems, fieldsOf, findField, findTable, presentSchema, schemaOperation } from "./schema";
-import { active, loadSchema, parseRow, runTx, type Schema, type Tx } from "./tx";
+import { active, loadSchema, parseRow, runTx, schemaFor, type Schema, type Tx } from "./tx";
 import { renderMarkdown } from "../shared/links";
 import { reserved, SLUG } from "../shared/route";
 
@@ -145,13 +145,17 @@ op({
   name: "get_schema", title: "定義を読む", scope: "read", early: true, shape: { database_id },
   description: "テーブル、フィールド、リレーション、ビューの定義と件数、ルール（guide。いつも守る決まり）、ゴールごとのタスクの件数（todo）、ルーチンと前回の実行（routines）。データを読み書きする前に必ず呼び、ルールがあれば従う。",
   async run(ctx, i) {
-    const s = await loadSchema(ctx.env.DB, i.database_id);
-    const { results } = await ctx.env.DB.prepare("SELECT table_id, count(*) AS n FROM records WHERE database_id = ? AND deleted_at IS NULL GROUP BY table_id").bind(i.database_id).all<Row>();
+    const web = ctx.via === "web";
+    const [s, { results }, role] = await Promise.all([
+      schemaFor(ctx, i.database_id),
+      ctx.env.DB.prepare("SELECT table_id, count(*) AS n FROM records WHERE database_id = ? AND deleted_at IS NULL GROUP BY table_id").bind(i.database_id).all<Row>(),
+      web ? requireRole(ctx, i.database_id, "viewer") : undefined,
+    ]);
     const out = presentSchema(s, Object.fromEntries(results.map((r) => [r.table_id, r.n])));
     const titles = await titlesOf(ctx.env.DB, i.database_id, s.views.map((v) => v.config));
     const [pending, todo, routines] = ctx.via === "mcp" ? await Promise.all([pendingFills(ctx.env.DB, s), todoOf(ctx.env.DB, s), routinesWithRuns(ctx.env.DB, s, false)]) : [[], [], []];
     const { guide } = s.database.settings;
-    return { ...(ctx.via === "mcp" && guide && { guide }), ...out, ...(todo.length && { todo: todo.map(({ how: _, ...r }) => r) }), ...(routines.length && { routines }), ...(pending.length && { pending_fill: pending }), views: out.views.map((v: Row) => ({ ...v, config: presentView(s, v, titles).config })), ...(ctx.via === "web" ? { menu: await menuOf(ctx.env.DB, s), role: await requireRole(ctx, i.database_id, "viewer") } : {}) };
+    return { ...(ctx.via === "mcp" && guide && { guide }), ...out, ...(todo.length && { todo: todo.map(({ how: _, ...r }) => r) }), ...(routines.length && { routines }), ...(pending.length && { pending_fill: pending }), views: out.views.map((v: Row) => ({ ...v, config: presentView(s, v, titles).config })), ...(web ? { menu: await menuOf(ctx.env.DB, s), role } : {}) };
   },
 });
 op({
@@ -564,12 +568,13 @@ const pageShape = {
 };
 async function pageModel(ctx: Ctx, i: Row): Promise<Row> {
   const { DB } = ctx.env;
-  const s = await loadSchema(DB, i.database_id);
+  // 下書きは定義をその場で書き換えるので、ほかと使い回さない
+  const [s, row] = await Promise.all([i.draft ? loadSchema(DB, i.database_id) : schemaFor(ctx, i.database_id), i.page === "record" && i.record_id ? recordRow(DB, i.database_id, i.record_id) : null]);
   if (i.draft?.design) await applyDesign(DB, s, i.draft.design);
   if (i.page === "top") return topPage(DB, s);
   if (i.page === "record") {
     if (!i.record_id) throw invalid("record_id を指定してください");
-    return recordPage(ctx, s, i.record_id);
+    return recordPage(ctx, s, row);
   }
   const v = i.view && active(s.views as any[]).find((x) => x.id === i.view || x.name === i.view);
   if (!i.table && !v) throw invalid("table か view を指定してください");

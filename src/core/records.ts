@@ -552,10 +552,9 @@ export async function countBy(db: D1Database, s: Schema, reqs: { field: FieldDef
   return (await db.batch<{ v: string | number; n: number }>(stmts)).map((x) => new Map(x.results.map((r) => [String(r.v), r.n])));
 }
 
-export async function listRecords(
-  db: D1Database, s: Schema,
-  q: Find & { sort?: { field: string; dir?: "asc" | "desc" }[]; limit: number; offset: number; light?: boolean },
-): Promise<{ rows: Row[]; total: number }> {
+type Listing = Find & { sort?: { field: string; dir?: "asc" | "desc" }[] };
+/** 一覧の条件と並び順をSQLにする */
+async function ordered(db: D1Database, s: Schema, q: Listing): Promise<{ where: string; binds: unknown[]; order: string; orderBinds: unknown[] }> {
   const { table, where: w, binds } = await conditions(db, s, q);
   const terms = findTerms(q);
   const need = (k: string): FieldDef => {
@@ -571,9 +570,10 @@ export async function listRecords(
     else if (o.field === "updated_at" || o.field === "created_at") order.push(`r.${o.field} ${dir}`);
     else if (table && !findField(s, table.id, o.field)) {
       const { rt, dir: d } = resolveRelation(s, table.id, { relation: o.field });
-      const [me, ot] = d === "out" ? ["from_id", "to_id"] : ["to_id", "from_id"];
-      order.push(`(SELECT count(*) FROM relations x JOIN records o ON o.id = x.${ot} WHERE x.${me} = r.id AND x.relation_type_id = ? AND x.deleted_at IS NULL AND o.deleted_at IS NULL) ${dir}`);
-      orderBinds.push(rt.id);
+      const [me, ot, other] = d === "out" ? ["from_id", "to_id", rt.to_table_id] : ["to_id", "from_id", rt.from_table_id];
+      // 相手を1件ずつ読まずに数え、ごみ箱にある相手だけを除く。ごみ箱のIDは、索引で1回だけ集める
+      order.push(`(SELECT count(*) FROM relations x WHERE x.${me} = r.id AND x.relation_type_id = ? AND x.deleted_at IS NULL AND x.${ot} NOT IN (SELECT id FROM records WHERE database_id = ? AND table_id = ? AND deleted_at IS NOT NULL)) ${dir}`);
+      orderBinds.push(rt.id, s.database.id, other);
     } else if (table && findField(s, table.id, o.field)?.type === "select") {
       // 選択肢は、定義した順に並べる
       const f = need(o.field);
@@ -590,18 +590,46 @@ export async function listRecords(
     orderBinds.push(terms.join(" "), terms[0]);
   }
   order.push("CASE WHEN r.reading <> '' THEN r.reading ELSE r.title END", "r.id");
-  const [rows, total] = await db.batch<Row>([
-    db.prepare(`SELECT ${q.light ? LIGHT : "r.*"} FROM records r WHERE ${w} ORDER BY ${order.join(", ")} LIMIT ? OFFSET ?`).bind(...binds, ...orderBinds, q.limit, q.offset),
-    db.prepare(`SELECT count(*) AS n FROM records r WHERE ${w}`).bind(...binds),
-  ]);
-  return { rows: rows.results.map((r) => (q.light ? { ...r, props: JSON.parse(r.props) } : parseRow("record", r))), total: total.results[0].n };
+  return { where: w, binds, order: order.join(", "), orderBinds };
 }
 
-export async function getRecords(ctx: Ctx, databaseId: string, ids: string[], o: { render?: boolean; backlinks?: boolean; citations?: boolean }): Promise<Row> {
+interface Paging { limit: number; offset: number; light?: boolean }
+const pageStmt = (db: D1Database, o: Awaited<ReturnType<typeof ordered>>, q: Paging) =>
+  db.prepare(`SELECT ${q.light ? LIGHT : "r.*"} FROM records r WHERE ${o.where} ORDER BY ${o.order} LIMIT ? OFFSET ?`).bind(...o.binds, ...o.orderBinds, q.limit, q.offset);
+const readRows = (rows: Row[], light?: boolean): Row[] => rows.map((r) => (light ? { ...r, props: JSON.parse(r.props) } : parseRow("record", r)));
+
+export async function listRecords(db: D1Database, s: Schema, q: Listing & Paging): Promise<{ rows: Row[]; total: number }> {
+  const o = await ordered(db, s, q);
+  const [rows, total] = await db.batch<Row>([pageStmt(db, o, q), db.prepare(`SELECT count(*) AS n FROM records r WHERE ${o.where}`).bind(...o.binds)]);
+  return { rows: readRows(rows.results, q.light), total: total.results[0].n };
+}
+/** 件数の要らないところで使う。件数を数えるには、条件に合うものをもう一度すべて読むことになる */
+export async function firstRecords(db: D1Database, s: Schema, q: Listing & { limit: number }): Promise<Row[]> {
+  return readRows((await pageStmt(db, await ordered(db, s, q), { limit: q.limit, offset: 0, light: true }).all<Row>()).results, true);
+}
+export async function countRecords(db: D1Database, s: Schema, q: Find): Promise<number> {
+  const c = await conditions(db, s, q);
+  return (await db.prepare(`SELECT count(*) AS n FROM records r WHERE ${c.where}`).bind(...c.binds).first<{ n: number }>())!.n;
+}
+
+/** 並びの中での位置と、その前後。並びは先頭から max 件までで、その中になければ null */
+export async function neighborsOf(db: D1Database, s: Schema, q: Listing & { max: number }, id: string): Promise<{ no: number; total: number; prev?: Row; next?: Row } | null> {
+  const o = await ordered(db, s, q);
+  const { results } = await db.prepare(
+    `WITH v AS MATERIALIZED (SELECT r.id AS vid, row_number() OVER (ORDER BY ${o.order}) AS vi, count(*) OVER () AS vn FROM records r WHERE ${o.where}), me AS (SELECT vi FROM v WHERE vid = ? AND vi <= ?)
+     SELECT ${LIGHT}, v.vi, v.vn, me.vi AS mine FROM me CROSS JOIN v ON v.vi BETWEEN me.vi - 1 AND me.vi + 1 AND v.vi <= ? CROSS JOIN records r ON r.id = v.vid`,
+  ).bind(...o.orderBinds, ...o.binds, id, q.max, q.max).all<Row>();
+  if (!results.length) return null;
+  const { mine, vn } = results[0];
+  const at = (n: number): Row | undefined => { const r = results.find((x) => x.vi === n); if (!r) return; const { vi: _i, vn: _n, mine: _m, ...row } = r; return { ...row, props: JSON.parse(row.props) }; };
+  return { no: mine, total: Math.min(vn, q.max), prev: at(mine - 1), next: at(mine + 1) };
+}
+
+export async function getRecords(ctx: Ctx, databaseId: string, ids: string[], o: { render?: boolean; backlinks?: boolean; citations?: boolean; /** 読み終えている定義と行。渡すと読み直さない */ known?: { schema: Schema; rows: Row[] } }): Promise<Row> {
   const db = ctx.env.DB;
-  const s = await loadSchema(db, databaseId);
+  const s = o.known?.schema ?? (await loadSchema(db, databaseId));
   const fetchRows = async (want: string[]) => (await db.prepare("SELECT * FROM records WHERE database_id = ? AND id IN (SELECT value FROM json_each(?))").bind(databaseId, JSON.stringify(want)).all<Row>()).results.map((r) => parseRow("record", r));
-  let rows = await fetchRows(ids);
+  let rows = o.known?.rows ?? (await fetchRows(ids));
   // 統合されたレコードは、残した側へ転送する
   for (let hop = 0; hop < 5; hop++) {
     const moved = rows.filter((r) => r.merged_into);
@@ -610,8 +638,12 @@ export async function getRecords(ctx: Ctx, databaseId: string, ids: string[], o:
   }
   const live = new Set(active(s.tables as any[]).map((t) => t.id));
   rows = [...new Map(rows.filter((r) => !r.deleted_at && live.has(r.table_id)).map((r) => [r.id, r])).values()];
-  const out = await presentRecords(db, s, rows, { origin: ctx.env.APP_ORIGIN, body: true, links: true });
-  const dict = o.render || o.backlinks ? await loadDictionary(db, s) : undefined;
+  // 互いを待たずに読めるものは、同時に読む
+  const reading = o.render || o.backlinks ? loadDictionary(db, s) : undefined;
+  const [out, dict, from] = await Promise.all([
+    presentRecords(db, s, rows, { origin: ctx.env.APP_ORIGIN, body: true, links: true }), reading,
+    o.backlinks ? Promise.all(rows.map((r) => backlinks(db, s, reading!, r))) : undefined,
+  ]);
   for (const [i, r] of rows.entries()) {
     const p = out[i];
     p.origins = Object.fromEntries(Object.entries(r.origins as Row).map(([k, v]) => [s.fields.find((f) => f.id === k)?.key ?? k, v.by]));
@@ -620,12 +652,8 @@ export async function getRecords(ctx: Ctx, databaseId: string, ids: string[], o:
       const href = (id: string) => `${dbPath(s.database)}/r/${id}`;
       p.html = Object.fromEntries(documentsOf(s, r).map((d) => [s.fields.find((f) => f.id === d.field)?.key ?? d.field, renderMarkdown(d.text, dict!, { field: d.field, pins: r.pins, selfId: r.id, href }).html]));
     }
-    const [from, cited] = await Promise.all([
-      o.backlinks ? backlinks(db, s, dict!, r) : undefined,
-      o.citations !== false ? citationsOf(db, s, r.id, out[i].links.map((l: Row) => l.relation_id)) : undefined,
-    ]);
-    if (from) p.backlinks = from;
-    if (cited) p.citations = cited;
+    if (from) p.backlinks = from[i];
+    if (o.citations !== false) p.citations = await citationsOf(db, s, r.id, out[i].links.map((l: Row) => l.relation_id));
   }
   return { records: out, ...(rows.length < new Set(ids).size ? { missing: ids.filter((id) => !rows.some((r) => r.id === id)) } : {}) };
 }
@@ -644,7 +672,7 @@ function linksFrom(s: Schema, dict: Dictionary, x: Row): Map<string, "manual" | 
 }
 
 /** 本文からのリンク元。索引を持たず、名前を含む文章を読み直して判定するので、改名や新規登録もすぐ反映される。 */
-async function backlinks(db: D1Database, s: Schema, dict: Dictionary, r: Row): Promise<Row[]> {
+async function backlinks(db: D1Database, s: Schema, reading: Promise<Dictionary>, r: Row): Promise<Row[]> {
   const names = [...new Set([r.title, ...r.aliases.map((a: Row) => a.name)].map(normalize).filter(Boolean))];
   const { results } = await db
     .prepare(
@@ -653,6 +681,7 @@ async function backlinks(db: D1Database, s: Schema, dict: Dictionary, r: Row): P
     )
     .bind(r.database_id, r.id, r.id, JSON.stringify(names))
     .all<Row>();
+  const dict = await reading;
   const tables = new Map(active(s.tables as any[]).map((t) => [t.id, t.key]));
   const out: Row[] = [];
   for (const raw of results) {
