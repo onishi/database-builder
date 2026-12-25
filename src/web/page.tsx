@@ -351,6 +351,6 @@ function TopBlock({ x }: { x: Row }) {
       default: return <div className="cards">{x.items.map((y: Row) => <ItemCard key={y.id} x={y} sub={y.sub} />)}</div>;
     }
   };
-  return <section className="block">{x.title && <h2>{x.more ? <A href={`${base}/t/${encodeURIComponent(x.more.table)}?v=${x.more.view}`}>{x.title}</A> : x.title}{x.more && <small>{x.total}</small>}{x.all && <A className="all" href={`${base}/t/${encodeURIComponent(x.all.table)}?v=${x.all.view}`}>すべて見る</A>}</h2>}{body()}</section>;
+  return <section className="block">{x.title && <h2>{x.more ? <A href={`${base}/t/${encodeURIComponent(x.more.table)}?v=${x.more.view}`}>{x.title}</A> : x.title}{x.more && <small>{x.total}</small>}{x.all && <A className="all" href={`${base}/t/${encodeURIComponent(x.all.table)}?v=${x.all.view}`}>{x.all.total !== undefined && `${x.all.total.toLocaleString("ja-JP")}件を`}すべて見る</A>}</h2>}{body()}</section>;
 }
 export const menuHref = (base: string, m: Row) => (m.record ? `${base}/r/${m.record}` : `${base}/t/${encodeURIComponent(m.table)}${m.view ? `?v=${m.view}` : ""}`);
