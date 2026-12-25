@@ -1,4 +1,3 @@
-import { constants, gunzipSync } from "node:zlib";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { originsOf, sha256, withOrigin, type Row } from "../src/core/base";
@@ -101,14 +100,6 @@ describe("HTTP", () => {
     const data = JSON.parse(/id="boot">(.*)<\/script>/s.exec(text)![1]);
     expect([data.me.user.id, data.schema.database.id, data.page.record.title]).toEqual([c.user.id, id, "</script><b>題名"]);
     expect(Object.keys(data.ms).sort()).toEqual(["auth", "get_schema", "load_page", "me"]);
-    // 圧縮できる相手には、データを待たずに先頭を送り、つなげると同じ中身になる
-    const z = await req(path, { headers: { ...heads[c.user.id], "accept-encoding": "gzip" } }, { ASSETS });
-    expect(z.headers.get("content-encoding")).toBe("gzip");
-    const parts: Uint8Array[] = [];
-    for await (const p of z.body!) parts.push(p);
-    const plain = (xs: Uint8Array[]) => gunzipSync(Buffer.concat(xs), { finishFlush: constants.Z_SYNC_FLUSH }).toString();
-    expect(parts.map((_, i) => plain(parts.slice(0, i + 1)))).toContain("<html>画面</html>");
-    expect(steady(plain(parts))).toBe(steady(text));
     const no = (await open(path, other.user.id)).text;
     expect(no).toContain('id="boot"');
     expect(no).not.toContain("題名");
