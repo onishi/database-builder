@@ -14,6 +14,7 @@ import { pageText, recordPage, recordRow, topPage, viewPage } from "./page";
 import { exportData, importData } from "./portable";
 import { deleteRecords, filterInput, getRecords, listRecords, loadDictionary, mergeRecords, presentRecords, recordInput, restoreItems, sortInput, writeRecords } from "./records";
 import { applySchema, deleteSchemaItems, fieldsOf, findField, findTable, presentSchema, schemaOperation } from "./schema";
+import { cachedTop, keepTop, today } from "./topcache";
 import { active, loadSchema, parseRow, runTx, schemaFor, type Schema, type Tx } from "./tx";
 import { renderMarkdown } from "../shared/links";
 import { reserved, SLUG } from "../shared/route";
@@ -559,7 +560,7 @@ op({
       const page: Row = d[`page.${table.id}`] ?? {};
       for (const b of [...(page.main ?? []), ...(page.side ?? []), ...(page.bottom ?? []), ...(page.tabs ?? []).flatMap((x: Row) => x.blocks)]) for (const x of b.path ?? []) if (!used.has(x.split(":")[0])) t.warnings.push({ kind: "empty", message: `「${table.name}」の部品「${b.title ?? "links"}」は、つながりがまだ1件もないため表示されません` });
     }
-    if (i.top) for (const b of (await topPage(t.db, t.schema)).blocks) if (b.items && !b.items.length) t.warnings.push({ kind: "empty", message: `トップの「${b.title ?? b.type}」は、当てはまるものがなく空になります` });
+    if (i.top) for (const b of (await topPage(t.db, t.schema, today())).blocks) if (b.items && !b.items.length) t.warnings.push({ kind: "empty", message: `トップの「${b.title ?? b.type}」は、当てはまるものがなく空になります` });
     return { updated: Object.keys(designInput).filter((k) => (i as Row)[k] !== undefined), url: await dbUrl(ctx, i.database_id) };
   }),
 });
@@ -568,10 +569,19 @@ const pageShape = {
 };
 async function pageModel(ctx: Ctx, i: Row): Promise<Row> {
   const { DB } = ctx.env;
+  if (i.page === "top" && !i.draft) {
+    const day = today();
+    // 控えがなかったときに待たせないよう、定義も同時に読む
+    const [hit, s] = await Promise.all([cachedTop(ctx.env, i.database_id, day), schemaFor(ctx, i.database_id)]);
+    if (hit) return hit;
+    const page = await topPage(DB, s, day);
+    keepTop(ctx.env, s, day, page);
+    return page;
+  }
   // 下書きは定義をその場で書き換えるので、ほかと使い回さない
   const [s, row] = await Promise.all([i.draft ? loadSchema(DB, i.database_id) : schemaFor(ctx, i.database_id), i.page === "record" && i.record_id ? recordRow(DB, i.database_id, i.record_id) : null]);
   if (i.draft?.design) await applyDesign(DB, s, i.draft.design);
-  if (i.page === "top") return topPage(DB, s);
+  if (i.page === "top") return topPage(DB, s, today());
   if (i.page === "record") {
     if (!i.record_id) throw invalid("record_id を指定してください");
     return recordPage(ctx, s, row);
