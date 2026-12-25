@@ -1,4 +1,3 @@
-import { constants, createGzip } from "node:zlib";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { AppError, invalid, originsOf, requireRole, withOrigin, type Ctx, type Row } from "../core/base";
 import { OPS, saveImage } from "../core/ops";
@@ -49,16 +48,11 @@ async function page(request: Request, env: WorkerEnv, url: URL): Promise<Respons
   const data = wants ? boot(request, env, url).catch((e) => void console.error("boot", e)) : undefined;
   const asset = await env.ASSETS.fetch(file ? request : new Request(new URL("/", url), { method: request.method }));
   let body = asset.body;
-  const gzip = !!data && asset.ok && !!body && /\bgzip\b/.test(request.headers.get("accept-encoding") ?? "");
   if (data && asset.ok && body) {
     const tail = data.then((b) => (b ? `<script type="application/json" id="boot">${JSON.stringify(b).replace(/</g, "\\u003c")}</script>` : ""));
-    body = gzip ? gzipped(await new Response(body).text(), tail) : joined(body, tail);
+    body = joined(body, tail);
   }
-  const res = new Response(body, { status: asset.status, headers: asset.headers, encodeBody: gzip ? "manual" : "automatic" });
-  if (gzip) {
-    res.headers.set("content-encoding", "gzip");
-    res.headers.append("vary", "accept-encoding");
-  }
+  const res = new Response(body, { status: asset.status, headers: asset.headers });
   if (!asset.ok) res.headers.set("cache-control", "no-store");
   if (!file) {
     for (const h of ["etag", "last-modified", "content-length"]) res.headers.delete(h);
@@ -79,21 +73,6 @@ function joined(head: ReadableStream<Uint8Array>, tail: Promise<string>): Readab
     await w.close();
   })().catch(() => {}); // 途中で閉じられた
   return readable;
-}
-/** 自分で圧縮し、先頭を書いたところで押し出す。配信網の圧縮に任せると、後ろのデータが揃うまで先頭も止まり、JavaScriptとCSSを取りに行くのが遅れる */
-function gzipped(head: string, tail: Promise<string>): ReadableStream<Uint8Array> {
-  const z = createGzip();
-  return new ReadableStream<Uint8Array>({
-    start(c) {
-      z.on("data", (b: Uint8Array) => c.enqueue(new Uint8Array(b)));
-      z.on("end", () => c.close());
-      z.on("error", (e) => c.error(e));
-      z.write(head);
-      z.flush(constants.Z_SYNC_FLUSH);
-      void tail.then((t) => z.end(t));
-    },
-    cancel: () => void z.destroy(),
-  });
 }
 
 const meOf = async (env: WorkerEnv, user: Ctx["user"]): Promise<Row> => {
