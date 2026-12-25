@@ -55,6 +55,8 @@ export async function exportData(db: D1Database, databaseId: string, userId?: st
   for (const r of out.records) r.pins = r.pins.filter((p: Row) => rec.has(p.to));
   const skips = await db.prepare("SELECT rule_id, record_id, reason FROM todo_skips WHERE database_id = ?").bind(databaseId).all<Row>();
   out.todo_skips = skips.results.filter((x) => rec.has(x.record_id));
+  const runs = await db.prepare("SELECT routine_id, done_at, note FROM routine_runs WHERE database_id = ?").bind(databaseId).all<Row>();
+  if (runs.results.length) out.routine_runs = runs.results;
   if (userId) {
     const { results } = await db.prepare("SELECT record_id, rating, dates, memo, updated_at FROM user_notes WHERE database_id = ? AND user_id = ?").bind(databaseId, userId).all<Row>();
     const mine = results.filter((x) => rec.has(x.record_id)).map((x) => ({ ...x, dates: JSON.parse(x.dates) }));
@@ -170,6 +172,10 @@ export async function importData(ctx: Ctx, bytes: Uint8Array | Row, name?: strin
   for (const k of Array.isArray(d.todo_skips) ? d.todo_skips : []) {
     if (!recs.has(k?.record_id) || !settings.rules?.some((r: Row) => r.id === k.rule_id)) continue;
     stmts.push(db.prepare("INSERT OR REPLACE INTO todo_skips (database_id, rule_id, record_id, reason, user_id, created_at) VALUES (?,?,?,?,?,?)").bind(id, k.rule_id, k.record_id, String(k.reason ?? "").slice(0, 300), ctx.user.id, at));
+  }
+  for (const k of Array.isArray(d.routine_runs) ? d.routine_runs : []) {
+    if (!settings.routines?.some((r: Row) => r.id === k?.routine_id) || Number.isNaN(Date.parse(k.done_at))) continue;
+    stmts.push(db.prepare("INSERT OR REPLACE INTO routine_runs (database_id, routine_id, done_at, note, user_id) VALUES (?,?,?,?,?)").bind(id, k.routine_id, new Date(k.done_at).toISOString(), String(k.note ?? "").slice(0, 300), ctx.user.id));
   }
   const missing: string[] = [];
   for (const a of d.assets ?? []) {

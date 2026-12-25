@@ -106,7 +106,7 @@ export async function purgeDatabase(ctx: Ctx, databaseId: string, confirmName: s
   const d = await DB.prepare("SELECT name, deleted_at FROM databases WHERE id = ?").bind(databaseId).first<Row>();
   if (!d?.deleted_at) throw invalid("先にデータベースをごみ箱に入れてください");
   if (d.name !== confirmName) throw invalid("名前が一致しません");
-  const by = ["changes", "change_sets", "citations", "review_items", "page_fetches", "todo_skips", "user_notes", "relations", "records", "fields", "relation_types", "views", "tables", "assets", "invites", "members"];
+  const by = ["changes", "change_sets", "citations", "review_items", "page_fetches", "todo_skips", "routine_runs", "user_notes", "relations", "records", "fields", "relation_types", "views", "tables", "assets", "invites", "members"];
   // 途中で復元されていたら何も消さない
   const guard = DB.prepare("UPDATE databases SET revision = CASE WHEN deleted_at IS NOT NULL THEN revision + 1 ELSE NULL END WHERE id = ?").bind(databaseId);
   await DB.batch([
