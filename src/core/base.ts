@@ -27,6 +27,8 @@ export interface Ctx {
   via: "web" | "mcp";
   connectionId?: string;
   scopes: ReadonlySet<Scope>;
+  /** 1回の表示の中で使い回す定義。読むだけの操作で使い、書き込みでは使わない */
+  schemas?: Map<string, Promise<unknown>>;
   /** テストで差し替える */
   fetch?: typeof fetch;
 }

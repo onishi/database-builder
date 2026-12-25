@@ -5,9 +5,9 @@
 import { dbPath, notFound, type Ctx, type Row } from "./base";
 import { colorField, findView, hiddenOf, menuOf, pageOf, refOf, stepId, stepLabel, stepOf, topOf, viewOf, type Ref, type Scope, type Step } from "./design";
 import { TYPES, type FieldDef } from "./fieldtypes";
-import { countBy, fieldExpr, firstImage, getRecords, listRecords, loadDictionary } from "./records";
+import { countBy, countRecords, fieldExpr, firstImage, firstRecords, getRecords, listRecords, loadDictionary, neighborsOf } from "./records";
 import { activeRelations, fieldsOf, findField, findTable } from "./schema";
-import { active, type Schema } from "./tx";
+import { active, parseRow, type Schema } from "./tx";
 import { renderMarkdown } from "../shared/links";
 import { countText } from "../shared/text";
 import { diffOrder, meanOrder } from "./compare";
@@ -87,14 +87,23 @@ class Builder {
   text(f: FieldDef, v: any): string {
     return v === undefined || v === null ? "" : f.type === "boolean" ? (v ? f.config.true_label || "はい" : f.config.false_label || "いいえ") : TYPES[f.type].text(v, f.config);
   }
-  async view(v: Row, o: { limit: number; offset?: number; query?: string; filters?: Row[]; sort?: Row[] }) {
+  private listing(v: Row, o: { query?: string; filters?: Row[]; sort?: Row[] }) {
     const c = usable(this.s, v);
     const g = c.group_by && findField(this.s, v.table_id, c.group_by);
     let sort: Row[] = o.sort ?? c.sort ?? [];
     // 見出しごとにまとまるよう、先に見出しの項目で並べる
     if (g && g.type !== "date") sort = [{ field: g.id, dir: "asc" }, ...sort];
     else if (g && sort[0]?.field !== g.id) sort = [{ field: g.id, dir: "asc" }, ...sort];
-    return listRecords(this.db, this.s, { table: v.table_id, query: o.query, filters: [...(c.filters ?? []), ...(o.filters ?? [])] as any, sort: sort as any, limit: o.limit, offset: o.offset ?? 0, light: true, safe: true });
+    return { table: v.table_id, query: o.query, filters: [...(c.filters ?? []), ...(o.filters ?? [])] as any, sort: sort as any, safe: true };
+  }
+  view(v: Row, o: { limit: number; offset?: number; query?: string; filters?: Row[]; sort?: Row[] }) {
+    return listRecords(this.db, this.s, { ...this.listing(v, o), limit: o.limit, offset: o.offset ?? 0, light: true });
+  }
+  all(v: Row, limit: number) {
+    return firstRecords(this.db, this.s, { ...this.listing(v, {}), limit });
+  }
+  neighbors(v: Row, id: string) {
+    return neighborsOf(this.db, this.s, { ...this.listing(v, {}), max: 3000 }, id);
   }
 }
 
@@ -141,16 +150,21 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
     return { x, path, refs, near: all.filter((k) => k.step).map((k) => k.step!) };
   });
   const inline = blocks.filter((x) => x.type === "fields").flatMap((x) => x.fields.map((k: string) => (findField(s, r.table_id, k) ? undefined : stepOf(s, r.table_id, k))).filter(Boolean) as Step[]);
+  // 帯は並びの全件、前後のレコードはその前後だけを読む。つながりとは互いに待たない
+  const universe = new Map<string, Lite[]>();
+  const beside = new Map<string, Awaited<ReturnType<Builder["neighbors"]>>>();
+  const each = (ids: string[], f: (view: Row, v: string) => Promise<unknown>) => [...new Set(ids)].map(async (v) => { const view = viewOf(s, v); if (view) await f(view, v); });
+  const around = Promise.all([
+    ...each(blocks.flatMap((x) => (x.type !== "neighbors" && x.strip_view ? [x.strip_view] : [])), async (view, v) => universe.set(v, await b.all(view, 3000))),
+    ...each(blocks.flatMap((x) => (x.type === "neighbors" ? x.views : [])), async (view, v) => beside.set(v, await b.neighbors(view, r.id))),
+  ]);
+  around.catch(() => {}); // 下で待つ前に、ほかの読み込みが失敗したとき
   const first = await loadEdges(db, [{ ids: [r.id], steps: [...links.map((l) => l.path[0]), ...inline] }]);
   // 2段目と、中間（1段なら相手）が持つつながりを、まとめて1回で読む
   const second = await loadEdges(db, links.map((l) => ({ ids: first(r.id, l.path[0]).map((e) => e.row.id), steps: [...(l.path[1] ? [l.path[1]] : []), ...l.near] })));
   const totals = new Map(await Promise.all(links.filter((l) => l.x.show_total && l.path[1]).map(async (l) =>
     [l.x, await loadTotals(db, [...new Set(first(r.id, l.path[0]).flatMap((v) => second(v.row.id, l.path[1]).map((t) => t.row.id as string)))], l.path)] as const)));
-  const universe = new Map<string, Lite[]>();
-  for (const v of new Set(blocks.flatMap((x) => (x.type === "neighbors" ? x.views : x.strip_view ? [x.strip_view] : [])))) {
-    const view = viewOf(s, v);
-    if (view) universe.set(v, (await b.view(view, { limit: 3000 })).rows);
-  }
+  await around;
 
   const evalLinks = ({ x, path, refs }: (typeof links)[number]): Row => {
     const outOf = (id?: string): Row => {
@@ -281,9 +295,8 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
       case "neighbors": return {
         type: "neighbors",
         rows: x.views.map((v: string) => {
-          const all = universe.get(v) ?? [];
-          const i = all.findIndex((y) => y.id === r.id);
-          return i < 0 ? null : { label: viewOf(s, v)!.name, no: i + 1, total: all.length, prev: i ? b.item(all[i - 1]) : null, next: all[i + 1] ? b.item(all[i + 1]) : null };
+          const x = beside.get(v);
+          return x ? { label: viewOf(s, v)!.name, no: x.no, total: x.total, prev: x.prev ? b.item(x.prev as Lite) : null, next: x.next ? b.item(x.next as Lite) : null } : null;
         }).filter(Boolean),
       };
       case "links": return evalLinks(links.find((l) => l.x === x)!);
@@ -306,16 +319,17 @@ const isEmptyBlock = (x: Row, rec: Row): boolean => {
   }
 };
 
-export async function recordPage(ctx: Ctx, s: Schema, id: string): Promise<Row> {
+/** 詳細ページの元になる行。定義を待たずに読める */
+export const recordRow = (db: D1Database, databaseId: string, id: string) => db.prepare("SELECT * FROM records WHERE id = ? AND database_id = ?").bind(id, databaseId).first<Row>();
+export async function recordPage(ctx: Ctx, s: Schema, raw: Row | null): Promise<Row> {
   const db = ctx.env.DB;
-  const raw = await db.prepare("SELECT id, table_id, title, reading, summary, props, merged_into FROM records WHERE id = ? AND database_id = ?").bind(id, s.database.id).first<Row>();
-  if (raw?.merged_into) return recordPage(ctx, s, raw.merged_into);
+  if (raw?.merged_into) return recordPage(ctx, s, await recordRow(db, s.database.id, raw.merged_into));
   const b = new Builder(db, s);
   const t = raw && b.tables.get(raw.table_id);
   if (!t) throw notFound("レコード");
-  const r = { ...raw, props: JSON.parse(raw.props) } as Lite;
+  const r = parseRow("record", raw) as Lite;
   const p = await pageOf(db, s, t.id);
-  const [{ records }, all] = await Promise.all([getRecords(ctx, s.database.id, [id], { render: true, backlinks: true }), recordBlocks(b, r, [...p.main, ...p.side, ...p.bottom, ...p.tabs.flatMap((x) => x.blocks)])]);
+  const [{ records }, all] = await Promise.all([getRecords(ctx, s.database.id, [r.id], { render: true, backlinks: true, known: { schema: s, rows: [r] } }), recordBlocks(b, r, [...p.main, ...p.side, ...p.bottom, ...p.tabs.flatMap((x) => x.blocks)])]);
   const rec: Row | undefined = records[0];
   if (!rec) throw notFound("レコード");
   const empty = all.map((x) => isEmptyBlock(x, rec));
@@ -436,15 +450,16 @@ export async function viewPage(db: D1Database, s: Schema, tableRef: string, q: V
 // ---------------------------------------------------------------- トップ
 
 /** 期間内の相手が多い順。同じ件数なら、相手がより新しいものを先にする */
-async function rankWithin(db: D1Database, s: Schema, q: { table: string; filters: Row[] }, step: Step, f: FieldDef, range: [string, string], limit: number): Promise<{ rows: Row[] }> {
+async function rankWithin(db: D1Database, s: Schema, q: { table: string; filters: Row[] }, step: Step, f: FieldDef, range: [string, string], limit: number): Promise<Row[]> {
   const [me, ot] = step.dir === "out" ? ["from_id", "to_id"] : ["to_id", "from_id"];
+  // 期間で相手を絞ってから、そのつながりだけを読む。CROSS JOIN は、この順で読ませるため
   const { results } = await db.prepare(
-    `SELECT x.${me} AS id FROM relations x JOIN records r ON r.id = x.${ot} WHERE x.relation_type_id = ? AND x.deleted_at IS NULL AND r.deleted_at IS NULL AND ${fieldExpr(f)} BETWEEN ? AND ? GROUP BY x.${me} ORDER BY count(*) DESC, max(${fieldExpr(f)}) DESC, x.${me}`,
-  ).bind(step.r.id, ...range).all<Row>();
+    `SELECT x.${me} AS id FROM records r CROSS JOIN relations x ON x.${ot} = r.id AND x.relation_type_id = ? AND x.deleted_at IS NULL WHERE r.database_id = ? AND r.table_id = ? AND r.deleted_at IS NULL AND ${fieldExpr(f)} BETWEEN ? AND ? GROUP BY x.${me} ORDER BY count(*) DESC, max(${fieldExpr(f)}) DESC, x.${me}`,
+  ).bind(step.r.id, s.database.id, step.table, ...range).all<Row>();
   const ids = results.map((r) => r.id as string);
-  const { rows } = await listRecords(db, s, { ...q, ids, limit: ids.length, offset: 0, light: true } as any);
+  const rows = await firstRecords(db, s, { ...q, ids, limit: ids.length } as any);
   const at = new Map(ids.map((id, i) => [id, i]));
-  return { rows: rows.sort((a, b) => at.get(a.id)! - at.get(b.id)!).slice(0, limit) };
+  return rows.sort((a, b) => at.get(a.id)! - at.get(b.id)!).slice(0, limit);
 }
 
 export async function topPage(db: D1Database, s: Schema): Promise<Row> {
@@ -475,9 +490,9 @@ export async function topPage(db: D1Database, s: Schema): Promise<Row> {
         const past = x.when !== "future";
         const filters = usable(s, v).filters ?? [];
         // 件数は「すべて見る」で開く一覧と同じ数にする（日付のないものや先の日付のものも入る）
-        const [{ rows }, all] = await Promise.all([
-          listRecords(db, s, { table: v.table_id, filters: [...filters, { field: f.id, op: past ? "lte" : "gt", value: today }] as any, sort: [{ field: f.id, dir: past ? "desc" : "asc" }], limit: x.limit ?? 8, offset: 0, light: true }),
-          x.as === "magazine" ? listRecords(db, s, { table: v.table_id, filters: filters as any, limit: 1, offset: 0, light: true }) : undefined,
+        const [rows, total] = await Promise.all([
+          firstRecords(db, s, { table: v.table_id, filters: [...filters, { field: f.id, op: past ? "lte" : "gt", value: today }] as any, sort: [{ field: f.id, dir: past ? "desc" : "asc" }], limit: x.limit ?? 8 }),
+          x.as === "magazine" ? countRecords(db, s, { table: v.table_id, filters: filters as any }) : undefined,
         ]);
         const extra = ((x.with ?? []) as string[]).map((k) => ({ field: findField(s, v.table_id, k), step: stepOf(s, v.table_id, k) })).filter((y) => (y.field ? !y.field.config.spoiler : y.step));
         const edges = await loadEdges(db, [{ ids: rows.map((r) => r.id), steps: extra.flatMap((y) => (!y.field && y.step ? [y.step] : [])) }]);
@@ -487,7 +502,7 @@ export async function topPage(db: D1Database, s: Schema): Promise<Row> {
           return es.length ? { label: stepLabel(y.step!), items: es.slice(0, 4).map((e) => b.item(e.row)), total: es.length } : undefined;
         };
         return {
-          type: "recent", title: x.title ?? (past ? "新しいもの" : "これから"), ...(all ? { as: x.as, all: { table: b.tables.get(v.table_id)!.key, view: v.id, total: all.total } } : {}),
+          type: "recent", title: x.title ?? (past ? "新しいもの" : "これから"), ...(total !== undefined ? { as: x.as, all: { table: b.tables.get(v.table_id)!.key, view: v.id, total } } : {}),
           items: rows.map((r) => ({ ...b.item(r), cells: [b.cell(f, r.props[f.id]), ...extra.map((y) => cellOf(r, y))].filter(Boolean) })),
         };
       }
@@ -497,25 +512,30 @@ export async function topPage(db: D1Database, s: Schema): Promise<Row> {
         const f = x.date && findField(s, step.table, x.date);
         const from = f && new Date(Date.parse(today) - (x.days - 1) * 86400_000).toISOString().slice(0, 10);
         const filters = usable(s, v).filters ?? [];
-        const { rows } = f
+        const rows = f
           ? await rankWithin(db, s, { table: v.table_id, filters }, step, f, [from, today], x.limit ?? 10)
-          : await listRecords(db, s, { table: v.table_id, filters: [...filters, { field: stepId(step), op: "not_empty" }] as any, sort: [{ field: stepId(step), dir: "desc" }], limit: x.limit ?? 10, offset: 0, light: true });
+          : await firstRecords(db, s, { table: v.table_id, filters: filters as any, sort: [{ field: stepId(step), dir: "desc" }], limit: x.limit ?? 10 });
         const counted = (r: Lite) => { const d = f && (r.props[f.id]?.value as string | undefined); return !f || (!!d && d >= from && d <= today); };
         const edges = await loadEdges(db, [{ ids: rows.map((r) => r.id), steps: [step] }]);
         const sv = x.strip_view && viewOf(s, x.strip_view);
-        const all = sv ? (await b.view(sv, { limit: 400 })).rows : [];
-        return { type: "ranking", ...(x.compact ? { compact: true } : {}), title: x.title ?? `${f ? `最近${x.days}日で` : ""}${stepLabel(step)}の多い${tableName(v.table_id)}`, universe: all.map((u) => ({ id: u.id, title: u.title, ...b.color(u) })), items: rows.map((r) => { const es = edges(r.id, step).filter((e) => counted(e.row)); const on = new Set(es.map((e) => e.row.id)); return { ...b.item(r), count: es.length, ...(sv ? { on: all.flatMap((u, i) => (on.has(u.id) ? [i] : [])) } : {}) }; }) };
+        const all = sv ? await b.all(sv, 400) : [];
+        return { type: "ranking", ...(x.compact ? { compact: true } : {}), title: x.title ?? `${f ? `最近${x.days}日で` : ""}${stepLabel(step)}の多い${tableName(v.table_id)}`, universe: all.map((u) => ({ id: u.id, title: u.title, ...b.color(u) })), items: rows.flatMap((r) => {
+          const es = edges(r.id, step).filter((e) => counted(e.row));
+          if (!f && !es.length) return []; // つながりのないものも並びの最後に入ってくる
+          const on = new Set(es.map((e) => e.row.id));
+          return [{ ...b.item(r), count: es.length, ...(sv ? { on: all.flatMap((u, i) => (on.has(u.id) ? [i] : [])) } : {}) }];
+        }) };
       }
       case "choices": {
         const f = findField(s, x.table, x.field)!;
         const v = x.view && viewOf(s, x.view);
-        const { results } = await db.prepare(`SELECT j.value AS v, count(*) AS n FROM records r, json_each(r.props, '$."${f.id}"') j WHERE r.table_id = ? AND r.deleted_at IS NULL GROUP BY j.value`).bind(x.table).all<Row>();
+        const { results } = await db.prepare(`SELECT j.value AS v, count(*) AS n FROM records r, json_each(r.props, '$."${f.id}"') j WHERE r.database_id = ? AND r.table_id = ? AND r.deleted_at IS NULL GROUP BY j.value`).bind(s.database.id, x.table).all<Row>();
         const c = new Map(results.map((r) => [r.v, r.n]));
         const colors = s.database.design[`colors.${f.id}`] ?? {};
         return { type: "choices", title: x.title ?? f.name, table: b.tables.get(x.table)!.key, view: v?.id, field: f.id, items: (f.config.options ?? []).filter((o: Row) => c.has(o.id)).map((o: Row) => ({ value: o.id, name: o.name, count: c.get(o.id), color: colors[o.id] })) };
       }
       default: {
-        const { rows } = await listRecords(db, s, { sort: [{ field: "updated_at", dir: "desc" }], limit: x.limit ?? 12, offset: 0, light: true });
+        const rows = await firstRecords(db, s, { sort: [{ field: "updated_at", dir: "desc" }], limit: x.limit ?? 12 });
         return { type: "updated", title: x.title ?? "最近の更新", items: rows.map((r) => ({ ...b.item(r), sub: tableName(r.table_id) })) };
       }
     }

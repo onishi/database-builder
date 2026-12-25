@@ -81,6 +81,14 @@ export async function loadSchema(db: D1Database, databaseId: string): Promise<Sc
   };
 }
 
+/** 読むだけの操作で使う定義。ctx に控える場所があれば、同じ表示の中では1回だけ読む */
+export function schemaFor(ctx: Ctx, databaseId: string): Promise<Schema> {
+  if (!ctx.schemas) return loadSchema(ctx.env.DB, databaseId);
+  let p = ctx.schemas.get(databaseId) as Promise<Schema> | undefined;
+  if (!p) ctx.schemas.set(databaseId, (p = loadSchema(ctx.env.DB, databaseId)));
+  return p;
+}
+
 export class Tx {
   readonly changeSetId = newId("cs");
   readonly at = now();
