@@ -18,7 +18,7 @@ export const Many = ({ label, v = [], opts, set }: { label: string; v?: string[]
   <select aria-label={`${label}に足す`} value="" onChange={(e) => set([...v, e.target.value])}><option value="">＋ 足す</option>{opts.filter(([k]) => !v.includes(k)).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></fieldset>;
 const swap = <T,>(xs: T[], i: number, j: number): T[] => { const n = [...xs]; [n[i], n[j]] = [n[j], n[i]]; return n; };
 
-const PAGE_PARTS: Opt[] = [["body", "本文"], ["summary", "短い説明"], ["links", "つながり"], ["fields", "項目の表"], ["text", "長文の項目"], ["images", "画像"], ["neighbors", "前後の移動"], ["map", "地図"], ["note", "自分の記録"], ["backlinks", "触れているページ"], ["sources", "出典"]];
+const PAGE_PARTS: Opt[] = [["body", "本文"], ["summary", "短い説明"], ["links", "つながり"], ["fields", "項目の表"], ["text", "長文の項目"], ["images", "画像"], ["media", "音楽・動画"], ["neighbors", "前後の移動"], ["map", "地図"], ["note", "自分の記録"], ["backlinks", "触れているページ"], ["sources", "出典"]];
 const TOP_PARTS: Opt[] = [["search", "検索の入口"], ["feature", "特集（選んだもの）"], ["view", "一覧（ビュー）"], ["recent", "新しいもの・これから"], ["ranking", "つながりの多い順"], ["choices", "選択肢ごとの入口"], ["text", "文章"], ["tables", "メニューの一覧"], ["updated", "最近の更新"]];
 const STYLES: Opt[] = [["list", "一覧"], ["tiles", "札"], ["cards", "カード"], ["inline", "1行"], ["strip", "分布の帯"], ["compare", "比較の表"], ["tree", "返信のツリー"]];
 
@@ -43,6 +43,7 @@ function PageForm({ x, up, t }: { x: Row; up: (p: Row) => void; t: Row }) {
     case "summary": return <Txt label="見出し" v={x.title} set={(title) => up({ title })} />;
     case "text": return <><Pick label="項目" v={x.field} opts={fieldOpts(t, ["markdown", "text"])} set={(field) => up({ field })} /><Txt label="見出し" v={x.title} set={(title) => up({ title })} /><Check label="最初は折りたたむ" v={x.fold} set={(fold) => up({ fold })} /></>;
     case "images": return <Pick label="項目" none="すべての画像" v={x.field} opts={fieldOpts(t, ["image"])} set={(field) => up({ field })} />;
+    case "media": return <><Pick label="項目" none="すべての音楽・動画" v={x.field} opts={fieldOpts(t, ["media"])} set={(field) => up({ field })} /><Txt label="見出し" v={x.title} set={(title) => up({ title })} /></>;
     case "neighbors": return <Many label="並びに使うビュー" v={x.views} opts={viewOpts(s, t)} set={(views) => up({ views })} />;
     case "links": return <LinksForm x={x} up={up} t={t} />;
     default: return <p className="hint">設定する項目はありません。</p>;
@@ -219,7 +220,7 @@ export const KINDS: Opt[] = Object.entries(KIND_NAMES);
 export function ViewOptions({ t, kind, c, up }: { t: Row; kind: string; c: Row; up: (p: Row) => void }) {
   const { schema: s } = useDb();
   const groups = fieldOpts(t, ["select", "date", "text", "number", "boolean"]);
-  const sorts: Opt[] = [["title", "名前"], ["updated_at", "更新日時"], ...t.fields.filter((f: Row) => !["markdown", "image", "location"].includes(f.type)).map((f: Row) => [f.id, f.name] as Opt), ...stepOpts(s, t).map(([k, n]) => [k, `${n}の件数`] as Opt)];
+  const sorts: Opt[] = [["title", "名前"], ["updated_at", "更新日時"], ...t.fields.filter((f: Row) => !["markdown", "image", "media", "location"].includes(f.type)).map((f: Row) => [f.id, f.name] as Opt), ...stepOpts(s, t).map(([k, n]) => [k, `${n}の件数`] as Opt)];
   const ctl = c.controls ?? {};
   // 一覧の中に並べる、つながる相手。並び順と数を決められる
   const linked = relationsFor(s, t).map((x) => ({ ...x, id: `${x.rel.id}:${x.dir}` })).filter((x) => c.fields?.includes(x.id) || (kind === "rows" && c.items?.path === x.id));

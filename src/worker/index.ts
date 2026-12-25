@@ -6,6 +6,7 @@ import { exportData, exportZip, importData } from "../core/portable";
 import { authorize, currentUser, invite, login, loginCallback, logout, oauthCallback, SCOPES, type McpProps, type WorkerEnv } from "./auth";
 import { mcpHandler } from "./mcp";
 import { SERVICE } from "./pages";
+import { MEDIA_ORIGINS } from "../shared/media";
 import { dbRoute, pageInput, splitPath } from "../shared/route";
 
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
@@ -63,7 +64,7 @@ async function page(request: Request, env: WorkerEnv, url: URL): Promise<Respons
     for (const h of ["etag", "last-modified", "content-length"]) res.headers.delete(h);
     res.headers.set("cache-control", "private, no-store");
   }
-  res.headers.set("content-security-policy", "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.headers.set("content-security-policy", `default-src 'self'; img-src 'self' data: blob: https:; frame-src ${MEDIA_ORIGINS.join(" ")}; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`);
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");
   return res;

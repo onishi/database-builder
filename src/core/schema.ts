@@ -14,7 +14,7 @@ const fieldDef = z.object({
   type: z.enum(FIELD_TYPES),
   description: z.string().max(500).optional(),
   required: z.boolean().optional().describe("保存は止めず、未入力の一覧に出す"),
-  config: z.record(z.string(), z.any()).optional().describe("select: {options:[名前...], multiple}、number: {integer,unit,min,max}、text/url: {unique}、image: {multiple, fill_from}（値は https:// の画像URLか add_image のID。fill_from に同じテーブルの url 型の項目の key を入れると、そのページの og:image を fill_from_url で登録できる。null でやめる）、共通: {spoiler}"),
+  config: z.record(z.string(), z.any()).optional().describe("select: {options:[名前...], multiple}、number: {integer,unit,min,max}、text/url: {unique}、image: {multiple, fill_from}（値は https:// の画像URLか add_image のID。fill_from に同じテーブルの url 型の項目の key を入れると、そのページの og:image を fill_from_url で登録できる。null でやめる）、media: 設定なし（値は YouTube、Apple Music、Spotify、ニコニコ動画のURL。複数なら配列。曲名などを添えるなら {url,title}。詳細ページに再生プレイヤーが出る）、共通: {spoiler}"),
 });
 
 export const schemaOperation = z.discriminatedUnion("op", [
