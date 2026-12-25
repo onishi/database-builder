@@ -35,7 +35,7 @@ const linksBlock = z.object({
 });
 export const pageBlock = z.discriminatedUnion("type", [
   z.object({ type: z.literal("body"), title }),
-  z.object({ type: z.literal("summary"), title }).describe("短い説明。置かなければ、名前のすぐ下に出る"),
+  z.object({ type: z.literal("summary"), title, links: z.boolean().optional().describe("本文と同じように、登録済みの名前をリンクにする。相手のページの backlinks にも出る") }).describe("短い説明。置かなければ、名前のすぐ下に出る"),
   z.object({ type: z.literal("fields"), title, fields: z.array(ref).min(1).max(40) }),
   z.object({ type: z.literal("text"), title, field: ref, fold: z.boolean().optional() }),
   z.object({ type: z.literal("images"), field: ref.optional() }),

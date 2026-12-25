@@ -104,6 +104,20 @@ describe("Wiki", () => {
     expect((await get(c, db, r.records[0].id, { backlinks: true })).backlinks).toMatchObject([{ id: a, kind: "auto" }]);
     expect((await get(c, db, r.records[1].id, { backlinks: true })).backlinks).toMatchObject([{ id: a, kind: "manual" }]);
   });
+  it("短い説明は、選んだテーブルだけリンクになり、逆からも辿れ、同名の行き先を選べる", async () => {
+    const db = await mcu(c);
+    const r = await write(c, db, { table: "works", title: "記事", summary: "トニー・スタークがアイアンマンを語る" }, { table: "chars", title: "トニー・スターク" }, { table: "works", title: "アイアンマン" }, { table: "chars", title: "アイアンマン" });
+    const [a, tony, , hero] = r.records.map((x: Row) => x.id);
+    expect((await get(c, db, a, { render: true })).html.summary).toBeUndefined();
+    expect((await get(c, db, tony, { backlinks: true })).backlinks).toEqual([]);
+    await run(asAi(c), "update_design", { database_id: db, pages: [{ table: "works", page: { main: [{ type: "summary", links: true }] } }] });
+    const html = (await get(c, db, a, { render: true })).html.summary;
+    expect(html).toContain(`data-rec="${tony}"`);
+    expect(html).toContain("ambiguous");
+    await write(asAi(c), db, { id: a, pins: [{ field: "summary", surface: "アイアンマン", to: hero }] });
+    expect((await get(c, db, a, { render: true })).html.summary).toContain(`data-rec="${hero}"`);
+    for (const id of [tony, hero]) expect((await get(c, db, id, { backlinks: true })).backlinks).toMatchObject([{ id: a, kind: "auto" }]);
+  });
   it("手動リンクと選んだ行き先は、改名しても切れない", async () => {
     const db = await mcu(c);
     const t = await write(c, db, { table: "works", title: "アイアンマン" }, { table: "chars", title: "アイアンマン" });
