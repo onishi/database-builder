@@ -273,6 +273,10 @@ async function recordBlocks(b: Builder, r: Lite, blocks: Row[]): Promise<Row[]> 
         const from = (f: FieldDef) => { const u = f.config.fill_from && findField(s, r.table_id, f.config.fill_from); return u && u.type === "url" && !u.config.spoiler && r.props[u.id] ? { link: { url: r.props[u.id], label: u.name } } : {}; };
         return { type: "images", cells: fs.map((f) => ({ ...b.cell(f, r.props[f.id]), ...from(f) })) };
       }
+      case "media": {
+        const fs = fieldsOf(s, r.table_id).filter((f) => f.type === "media" && r.props[f.id] && (x.field ? f.id === x.field : !x.only || x.only.includes(f.id)));
+        return { type: "media", title: x.title, cells: fs.map((f) => b.cell(f, r.props[f.id])) };
+      }
       case "map": return { type: "map", cells: fieldsOf(s, r.table_id).filter((f) => f.type === "location" && r.props[f.id]).map((f) => b.cell(f, r.props[f.id])) };
       case "neighbors": return {
         type: "neighbors",
@@ -292,7 +296,7 @@ const isEmptyBlock = (x: Row, rec: Row): boolean => {
   switch (x.type) {
     case "body": return !rec.html.body;
     case "summary": return !rec.summary;
-    case "fields": case "images": case "map": return !x.cells.length;
+    case "fields": case "images": case "media": case "map": return !x.cells.length;
     case "text": return !x.has;
     case "links": return x.as === "strip" ? !x.strip.length : x.as === "compare" ? x.cols.length < 2 : !x.groups.length;
     case "neighbors": return !x.rows.length;
@@ -418,7 +422,7 @@ export async function viewPage(db: D1Database, s: Schema, tableRef: string, q: V
   return {
     page: "view", table: { key: t.key, name: t.name, description: t.description }, view: { id: v.id, name: v.name, kind, ...(c.ratio ? { ratio: c.ratio } : {}), ...(c.density ? { density: c.density } : {}), ...(c.article ? { article: true } : {}), ...(hasImage ? { images: true } : {}) },
     views: saved.map((x) => ({ id: x.id, name: x.name })),
-    columns: cols.map((x) => (x.field ? { key: x.field.id, label: x.field.name, sortable: !["image", "markdown", "location"].includes(x.field.type) && !x.field.config.spoiler } : { key: stepId(x.step!), label: stepLabel(x.step!), sortable: false })),
+    columns: cols.map((x) => (x.field ? { key: x.field.id, label: x.field.name, sortable: !["image", "media", "markdown", "location"].includes(x.field.type) && !x.field.config.spoiler } : { key: stepId(x.step!), label: stepLabel(x.step!), sortable: false })),
     counts: counts.map(stepLabel), grouped: !!g, total, items,
     controls: {
       filters: filterFields.map((f) => ({ key: f.id, label: f.name, options: optionsOf(f).map((o) => ({ ...o, ...(c.controls?.counts && !offset ? { n: numbers.get(f.id)?.get(f.type === "boolean" ? String(Number(o.value === "true")) : o.value) ?? 0 } : {}) })) })),
@@ -532,7 +536,7 @@ function blockText(x: Row, rec?: Row): string {
     case "summary": return `${h}：${rec!.summary}`;
     case "body": return `■ 本文（${rec!.body.length}文字）：${rec!.body.replace(/\s+/g, " ").slice(0, 100)}`;
     case "text": return x.html !== undefined ? `${h}：${x.html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").slice(0, 100)}` : `${h}${x.fold ? "［折りたたみ］" : ""}${x.spoiler ? `：${HIDDEN}` : ""}`;
-    case "fields": case "images": case "map": return `${h}\n${x.cells.map((c: Row) => `  - ${cellText(c)}`).join("\n")}`;
+    case "fields": case "images": case "media": case "map": return `${h}\n${x.cells.map((c: Row) => `  - ${cellText(c)}`).join("\n")}`;
     case "neighbors": return `${h}\n${x.rows.map((y: Row) => `  - ${y.label}：${y.no}/${y.total}、前＝${y.prev?.title ?? "なし"}、次＝${y.next?.title ?? "なし"}`).join("\n")}`;
     case "links": {
       const head = `${h}［${x.as}${x.fold ? "・折りたたみ" : ""}］${x.total}件`;

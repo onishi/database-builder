@@ -1,8 +1,9 @@
 import { newId, invalid, type Row } from "./base";
 import { assertPublicUrl } from "./fetch";
+import { MEDIA_SERVICES, mediaOf } from "../shared/media";
 import { normalize } from "../shared/text";
 
-export const FIELD_TYPES = ["text", "markdown", "number", "duration", "date", "datetime", "boolean", "select", "url", "image", "location"] as const;
+export const FIELD_TYPES = ["text", "markdown", "number", "duration", "date", "datetime", "boolean", "select", "url", "image", "media", "location"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 export interface FieldDef {
@@ -196,6 +197,27 @@ export const TYPES: Record<FieldType, TypeModule> = {
     },
     text: (v: Row[]) => v.map((x) => x.alt).join(" "),
   },
+  // 音楽や動画の再生プレイヤー。文字列なら「曲名 URL 曲名 URL」のように、いくつでも書ける
+  media: {
+    parse(v) {
+      const list = (Array.isArray(v) ? v : [v]).flatMap((x): Row[] => {
+        if (x && typeof x === "object") return [{ url: String(x.url ?? ""), title: String(x.title ?? "") }];
+        const s = str(x);
+        const found = [...s.matchAll(/([^]*?)(https?:\/\/[^\s、]+)[\s、]*/g)].map((m) => ({ url: m[2], title: m[1] }));
+        return found.length ? found : s ? [{ url: s, title: "" }] : [];
+      });
+      const out = new Map<string, Row>();
+      for (const x of list) {
+        const m = mediaOf(x.url);
+        if (!m) throw invalid(`「${x.url.slice(0, 200)}」は再生できるURLではありません。使えるのは ${MEDIA_SERVICES} の、曲・アルバム・動画・プレイリストなどのURLです（短縮URLは、開いた先のURLにしてください）。ほかのサイトには url 型を使います`);
+        const title = x.title.replace(/\s+/g, " ").trim().slice(0, 200);
+        if (!out.has(m.url)) out.set(m.url, { url: m.url, ...(title ? { title } : {}) });
+      }
+      if (out.size > 30) throw invalid("30件以内にしてください");
+      return [...out.values()];
+    },
+    text: (v: Row[]) => v.map((x) => (x.title ? `${x.title} ${x.url}` : x.url)).join(" "),
+  },
   location: {
     parse(v) {
       const s = typeof v === "string" ? /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*(?:[,(（]\s*(.*?)\s*[)）]?)?\s*$/.exec(v.normalize("NFKC")) : null;
@@ -220,7 +242,7 @@ export function parseConfig(type: FieldType, input: Row | undefined, prev: Row =
   const c: Row = { ...prev, ...input };
   const allowed: Record<FieldType, string[]> = {
     text: ["max_length", "unique"], markdown: ["spoiler"], number: ["integer", "unit", "min", "max"], duration: [], date: [],
-    datetime: ["timezone"], boolean: ["true_label", "false_label"], select: ["options", "multiple"], url: ["unique"], image: ["multiple", "fill_from"], location: [],
+    datetime: ["timezone"], boolean: ["true_label", "false_label"], select: ["options", "multiple"], url: ["unique"], image: ["multiple", "fill_from"], media: [], location: [],
   };
   for (const k of Object.keys(c)) if (![...allowed[type], "spoiler"].includes(k)) delete c[k];
   if (!c.fill_from) delete c.fill_from;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { A, call, clearUnsaved, duration, imageRef, Img, navigate, op, relationsFor, State, tableOf, useAct, useDb, useLoad, useToast, useUnsaved, Value, type Row } from "./lib";
 import { CitationDialog, CsvDialog, downloadCsv, GridEdit, PasteDialog, SetFieldDialog } from "./bulk";
 import { LocationInput } from "./map";
+import { MEDIA_SERVICES, mediaOf } from "../shared/media";
 import { defaultColumns, columnName, Pager, Prose, VERIFY } from "./view";
 
 // ---------------------------------------------------------------- レコード一覧
@@ -47,7 +48,7 @@ export function EditTable({ tableKey, newTitle }: { tableKey?: string; newTitle:
 // ---------------------------------------------------------------- 1件の編集
 
 const toInput = (f: Row, v: any): any => {
-  if (v === undefined || v === null) return f.type === "select" && f.config.multiple ? [] : f.type === "image" ? [] : "";
+  if (v === undefined || v === null) return f.type === "select" && f.config.multiple ? [] : ["image", "media"].includes(f.type) ? [] : "";
   if (f.type === "duration") return duration(v);
   if (f.type === "datetime") return v.value;
   if (f.type === "boolean") return v ? "true" : "false";
@@ -83,6 +84,26 @@ function ImageInput({ id, v, set, multiple }: { id: string; v: Row[]; set: (v: R
     </div>);
 }
 
+/** 音楽や動画。貼ったURLを、その場でサービスと照らし合わせる */
+function MediaInput({ id, v, set }: { id: string; v: Row[]; set: (v: Row[]) => void }) {
+  const toast = useToast();
+  const [url, setUrl] = useState("");
+  const add = (raw = url) => {
+    const m = mediaOf(raw);
+    if (!m) return toast({ text: `再生できるURLではありません。${MEDIA_SERVICES}の、曲や動画などのURLを入れてください`, error: true });
+    set([...v.filter((x) => x.url !== m.url), { url: m.url, title: "" }]);
+    setUrl("");
+  };
+  return (
+    <div className="medias" id={id}>
+      {v.map((x, i) => <div className="row" key={x.url}><small title={x.url}>{mediaOf(x.url)?.service}</small><input value={x.title ?? ""} placeholder="曲名など（なくてもよい）" aria-label={`${x.url} の名前`} onChange={(e) => set(v.map((y, j) => (i === j ? { ...y, title: e.target.value } : y)))} />
+        <button type="button" aria-label="上へ" disabled={!i} onClick={() => set(v.map((y, j) => (j === i - 1 ? x : j === i ? v[i - 1] : y)))}>↑</button><button type="button" onClick={() => set(v.filter((_, j) => j !== i))}>外す</button></div>)}
+      <div className="row"><input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" placeholder={`https://… ${MEDIA_SERVICES}のURL`} aria-label="音楽や動画のURL" onBlur={() => mediaOf(url) && add()}
+        onPaste={(e) => { const raw = e.clipboardData.getData("text"); if (!url && mediaOf(raw)) { e.preventDefault(); add(raw); } }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (url.trim()) add(); } }} />
+        <button type="button" disabled={!url.trim()} onClick={() => add()}>足す</button></div>
+    </div>);
+}
+
 export function FieldInput({ f, v, set, id }: { f: Row; v: any; set: (v: any) => void; id: string }) {
   switch (f.type) {
     case "markdown": return <MarkdownInput id={id} v={v} set={set} />;
@@ -91,6 +112,7 @@ export function FieldInput({ f, v, set, id }: { f: Row; v: any; set: (v: any) =>
       ? <div className="checks" id={id}>{(f.config.options ?? []).map((o: Row) => <label key={o.id}><input type="checkbox" checked={v.includes(o.name)} onChange={(e) => set(e.target.checked ? [...v, o.name] : v.filter((x: string) => x !== o.name))} />{o.name}</label>)}</div>
       : <select id={id} value={v} onChange={(e) => set(e.target.value)}><option value="">未入力</option>{(f.config.options ?? []).map((o: Row) => <option key={o.id}>{o.name}</option>)}</select>;
     case "image": return <ImageInput id={id} v={v} set={set} multiple={!!f.config.multiple} />;
+    case "media": return <MediaInput id={id} v={v} set={set} />;
     case "location": return <LocationInput id={id} v={v} set={set} />;
     case "datetime": return <input id={id} type="datetime-local" value={v} onChange={(e) => set(e.target.value)} />;
     default: return <input id={id} value={v} onChange={(e) => set(e.target.value)} inputMode={f.type === "number" ? "decimal" : f.type === "url" ? "url" : undefined}
@@ -104,7 +126,7 @@ function MarkdownInput({ id, v, set, recordId, rows = 6 }: { id: string; v: stri
   return (
     <div className="md">
       <div className="tabs"><button type="button" aria-current={html === null ? "page" : undefined} onClick={() => setHtml(null)}>書く</button><button type="button" aria-current={html !== null ? "page" : undefined} onClick={async () => setHtml((await op("render_markdown", { database_id: db.id, text: v, record_id: recordId })).html)}>プレビュー</button></div>
-      {html === null ? <textarea id={id} rows={rows} value={v} onChange={(e) => set(e.target.value)} placeholder="Markdownで書けます。登録済みの名前は自動でリンクになります。[[名前]] で明示もできます。```mermaid で図も書けます。" /> : <div className="preview"><Prose html={html || "<p>（空）</p>"} /></div>}
+      {html === null ? <textarea id={id} rows={rows} value={v} onChange={(e) => set(e.target.value)} placeholder="Markdownで書けます。登録済みの名前は自動でリンクになります。[[名前]] で明示もできます。```mermaid で図も、URLだけの行で音楽や動画のプレイヤーも書けます。" /> : <div className="preview"><Prose html={html || "<p>（空）</p>"} /></div>}
     </div>
   );
 }

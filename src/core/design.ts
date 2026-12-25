@@ -39,6 +39,7 @@ export const pageBlock = z.discriminatedUnion("type", [
   z.object({ type: z.literal("fields"), title, fields: z.array(ref).min(1).max(40) }),
   z.object({ type: z.literal("text"), title, field: ref, fold: z.boolean().optional() }),
   z.object({ type: z.literal("images"), field: ref.optional() }),
+  z.object({ type: z.literal("media"), title, field: ref.optional() }).describe("media 型の項目の再生プレイヤー。広い列（main か tabs）に置く。field を省くとすべて"),
   linksBlock,
   z.object({ type: z.literal("neighbors"), views: z.array(ref).min(1).max(5).describe("前後の移動に使うビュー。並びとして使う") }),
   z.object({ type: z.enum(["map", "note", "backlinks", "sources"]) }),
@@ -253,7 +254,7 @@ export class Converter {
     switch (b.type) {
       case "fields": { const fields = this.list(b.fields, (k) => this.any(tableId, k)); return fields?.length ? { ...b, fields } : undefined; }
       case "text": { const field = this.field(tableId, b.field, undefined, ["markdown", "text"]); return field ? { ...b, field } : undefined; }
-      case "images": { if (!b.field) return b; const field = this.field(tableId, b.field, undefined, ["image"]); return field ? { ...b, field } : undefined; }
+      case "images": case "media": { if (!b.field) return b; const field = this.field(tableId, b.field, undefined, [b.type === "images" ? "image" : "media"]); return field ? { ...b, field } : undefined; }
       case "neighbors": { const views = this.list(b.views, (k) => this.view(k, tableId)); return views?.length ? { ...b, views } : undefined; }
       case "links": {
         const steps: Step[] = [];
@@ -539,7 +540,8 @@ export async function pageOf(db: D1Database, s: Schema, tableId: string): Promis
   if (p.rest !== false) {
     const free = fieldsOf(s, tableId).filter((f) => !used.has(f.id) && !hidden.has(f.id));
     if (!all.some((b) => b.type === "images" && !b.field) && free.some((f) => f.type === "image")) page.side = [{ type: "images", only: free.filter((f) => f.type === "image").map((f) => f.id) }, ...page.side];
-    const facts = free.filter((f) => !["image", "markdown", "location"].includes(f.type)).map((f) => f.id);
+    if (!all.some((b) => b.type === "media" && !b.field) && free.some((f) => f.type === "media")) page.main = [{ type: "media", only: free.filter((f) => f.type === "media").map((f) => f.id) }, ...page.main];
+    const facts = free.filter((f) => !["image", "media", "markdown", "location"].includes(f.type)).map((f) => f.id);
     if (facts.length) page.side = [...page.side, { type: "fields", fields: facts }];
     if (!has("map") && free.some((f) => f.type === "location")) page.side = [...page.side, { type: "map" }];
     page.main = [...page.main, ...free.filter((f) => f.type === "markdown").map((f) => ({ type: "text", field: f.id }))];

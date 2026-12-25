@@ -105,6 +105,8 @@ export function takeBoot(): Row | undefined {
   if (!el) return;
   const b: Row = JSON.parse(el.textContent!);
   el.remove();
+  // サーバーでかかった時間。ブラウザーの開発ツールの「パフォーマンス」で見られる
+  for (const [k, duration] of Object.entries((b.ms ?? {}) as Record<string, number>)) performance.measure(`server:${k}`, { start: 0, duration });
   for (const o of b.me.origins as string[]) origins.add(o);
   for (const [k, v] of Object.entries(b.me.slugs as Record<string, string>)) slugs.set(k, v);
   if (b.databases) put(keyOf("list_databases", {}), b.databases);

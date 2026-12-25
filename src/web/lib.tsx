@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type AnchorHTMLAttributes, type ChangeEvent, type HTMLAttributes, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
+import { mediaOf } from "../shared/media";
 import { dbRoute } from "../shared/route";
 import { aim, ApiError, arrived, call, freshState, load, op, origins, unaim, useOp, type Loaded, type Row } from "./data";
 export { ApiError, call, load, op, useOp, type Loaded, type Row };
@@ -212,12 +213,13 @@ export const relationsFor = (s: Row, table: Row): { rel: Row; dir: "out" | "in";
 export const fileUrl = (db: string, ref: string) => (ref.startsWith("https://") ? ref : `/files/${db}/${ref}`);
 export const imageRef = (x: Row): string => x.asset ?? x.url ?? "";
 /** 画像。ほかのサイトの画像は消えることがあるので、読めなければそう表示する。文が入らない小さな枠では、代わりに出すものを instead で渡す */
-export function Img({ of, alt = "", className, lazy, instead }: { of: string; alt?: string; className?: string; lazy?: boolean; instead?: ReactNode }) {
+export function Img({ of, alt = "", className, lazy, first, instead }: { of: string; alt?: string; className?: string; lazy?: boolean; /** 開いてすぐ見える大きな画像。ほかより先に取りに行く */ first?: boolean; instead?: ReactNode }) {
   const db = useDb();
   const [bad, setBad] = useState("");
   if (bad === of && instead) return <>{instead}</>;
   if (bad === of) return <span className={`broken ${className ?? ""}`} role="img" aria-label={alt || "画像"}>画像を読み込めません</span>;
-  return <img className={className} src={fileUrl(db.id, of)} alt={alt} loading={lazy ? "lazy" : undefined} decoding="async" referrerPolicy="no-referrer" onError={() => setBad(of)} />;
+  // 属性は書いた順に付く。src を後ろに置かないと、loading などが効く前に取りに行くブラウザーがある
+  return <img className={className} loading={lazy ? "lazy" : undefined} fetchPriority={first ? "high" : undefined} decoding="async" referrerPolicy="no-referrer" src={fileUrl(db.id, of)} alt={alt} onError={() => setBad(of)} />;
 }
 /** 一覧の小さな画像。画像がないか、読み込めなければ、名前の頭文字を出す */
 export function Cover({ x }: { x: Row }) {
@@ -231,7 +233,7 @@ export const duration = (v: number) => {
   return v >= 3600 ? `${Math.floor(v / 3600)}:${p(Math.floor((v % 3600) / 60))}:${p(v % 60)}` : `${Math.floor(v / 60)}:${p(v % 60)}`;
 };
 export const mapUrl = (v: Row) => `https://www.openstreetmap.org/?mlat=${v.lat}&mlon=${v.lng}#map=16/${v.lat}/${v.lng}`;
-export const TYPE_NAMES: Record<string, string> = { text: "短文", markdown: "長文（Markdown）", number: "数値", duration: "長さ（時間）", date: "日付", datetime: "日時", boolean: "はい/いいえ", select: "選択肢", url: "リンク", image: "画像", location: "場所（地図）" };
+export const TYPE_NAMES: Record<string, string> = { text: "短文", markdown: "長文（Markdown）", number: "数値", duration: "長さ（時間）", date: "日付", datetime: "日時", boolean: "はい/いいえ", select: "選択肢", url: "リンク", image: "画像", media: "音楽・動画（再生できる）", location: "場所（地図）" };
 
 export function Value({ f, v }: { f: Row; v: any }): ReactNode {
   if (v === undefined) return null;
@@ -247,6 +249,7 @@ export function Value({ f, v }: { f: Row; v: any }): ReactNode {
     case "select": return <>{(Array.isArray(v) ? v : [v]).map((x) => <span key={x} className="chip">{x}</span>)}</>;
     case "url": return <Ext href={v}>{v.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").slice(0, 50)}</Ext>;
     case "image": return <>{v.map((x: Row) => <Img key={imageRef(x)} className="thumb" of={imageRef(x)} alt={x.alt} lazy />)}</>;
+    case "media": return <>{v.map((x: Row, i: number) => <span key={x.url}>{i > 0 && "、"}<Ext href={x.url}>{x.title || mediaOf(x.url)?.service || x.url}</Ext></span>)}</>;
     case "location": return <a href={mapUrl(v)} target="_blank" rel="noopener noreferrer">{v.address || `${v.lat}, ${v.lng}`}</a>;
     default: return <>{String(v)}</>;
   }

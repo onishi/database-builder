@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { aim, unaim } from "./data";
 import { A, Cover, Ext, Img, LoadMore, navigate, op, ownPath, relationsFor, State, tableOf, useAct, useDb, useLoad, useOp, useTyped, when, type Row } from "./lib";
 import { RecordPage, TopPage } from "./page";
 import { pageInput } from "../shared/route";
 import { drawDiagrams } from "./diagram";
+import { Player } from "./player";
+import { mediaOf } from "../shared/media";
 
 export const columnName = (s: Row, t: Row, key: string): string => t.fields.find((x: Row) => x.key === key)?.name ?? relationsFor(s, t).find((x) => x.rel.key === key || x.rel.id === key || x.label === key)?.label ?? key;
 export const defaultColumns = (s: Row, t: Row): string[] => [...t.fields.filter((f: Row) => !["markdown", "image"].includes(f.type)).map((f: Row) => f.key), ...relationsFor(s, t).filter((x) => x.dir === "out").map((x) => x.rel.key)].slice(0, 6);
@@ -49,6 +52,12 @@ export function Prose({ html, record, onPinned }: { html: string; record?: Row; 
     if (!html.includes('target="_blank"')) return html;
     const d = new DOMParser().parseFromString(html, "text/html");
     for (const a of d.querySelectorAll<HTMLAnchorElement>("a[target]")) { const to = ownPath(a.getAttribute("href") ?? ""); if (to) { a.setAttribute("href", to); a.removeAttribute("target"); a.dataset.own = ""; } }
+    // 行にURLだけを書いた音楽や動画は、プレイヤーに置き換える
+    for (const p of d.querySelectorAll("p")) {
+      const links = [...p.children].filter((x) => x.localName !== "br");
+      if (!links.length || !links.every((x) => x.localName === "a" && /^https?:/.test(x.textContent ?? "") && mediaOf(x.getAttribute("href") ?? "")) || links.map((x) => x.textContent).join("") !== p.textContent?.replace(/\s/g, "")) continue;
+      p.replaceWith(...links.map((x) => { const box = d.createElement("div"); box.dataset.media = x.getAttribute("href")!; return box; }));
+    }
     return d.body.innerHTML;
   }, [html]);
   const cache = useRef(new Map<string, Row | null>());
@@ -56,6 +65,8 @@ export function Prose({ html, record, onPinned }: { html: string; record?: Row; 
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => drawDiagrams(box.current!), [own]);
+  const [players, setPlayers] = useState<HTMLElement[]>([]);
+  useEffect(() => setPlayers([...box.current!.querySelectorAll<HTMLElement>("[data-media]")]), [own]);
   const at = (el: Element) => {
     const [a, b] = [el.getBoundingClientRect(), box.current!.getBoundingClientRect()];
     return { x: Math.max(0, Math.min(a.left - b.left, b.width - 290)), y: a.bottom - b.top + 6 };
@@ -93,6 +104,7 @@ export function Prose({ html, record, onPinned }: { html: string; record?: Row; 
   return (
     <div className="prose-wrap" ref={box} onMouseLeave={() => (unaim(), clearTimeout(timer.current), setPop((p) => (p?.items ? p : null)))}>
       <div className="prose" onClick={click} onPointerDown={(e) => { const a = (e.target as Element).closest("a[data-rec], a[data-own]"); if (a) aim(a.getAttribute("href")!, 30); }} onPointerCancel={unaim} onMouseOver={over} onKeyDown={(e) => e.key === "Enter" && (e.target as Element).matches("a[data-candidates]") && click(e)} dangerouslySetInnerHTML={{ __html: own }} />
+      {players.map((x, i) => createPortal(<Player url={x.dataset.media!} />, x, `${i}`))}
       {pop && (
         <div className="pop" style={{ left: pop.x, top: pop.y }}>
           {pop.card && <A href={`${db.base}/r/${pop.card.id}`}>{pop.card.image && <Img of={pop.card.image} />}<strong>{pop.card.title}</strong><small>{tableOf(db.schema, pop.card.table)?.name}</small><p>{pop.card.summary}</p></A>}

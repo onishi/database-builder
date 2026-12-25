@@ -5,6 +5,7 @@ import { pageInput } from "../shared/route";
 import { countText } from "../shared/text";
 import { MapView } from "./map";
 import { NoteBlock } from "./note";
+import { Players } from "./player";
 import { Prose, Sources } from "./view";
 
 /** 地の色に対して読める文字色 */
@@ -115,7 +116,8 @@ function Block({ x, m, side, reload }: { x: Row; m: Row; side?: boolean; reload:
     case "body": return <div className="block"><Prose html={r.html.body} record={r} onPinned={reload} /></div>;
     case "summary": return wrap(x.title, <p>{r.summary}</p>);
     case "text": return wrap(x.title, <Spoiler on={x.spoiler}>{x.plain !== undefined ? <p>{x.plain}</p> : <Prose html={r.html[x.key]} record={r} onPinned={reload} />}</Spoiler>);
-    case "images": return <div className="block pics">{x.cells.map((c: Row) => <Spoiler key={c.key} on={!!c.spoiler}>{c.v.map((i: Row) => <a key={imageRef(i)} href={c.link?.url ?? fileUrl(db.id, imageRef(i))} title={c.link && `${c.link.label}を開く`} target="_blank" rel="noopener noreferrer"><Img of={imageRef(i)} alt={i.alt || r.title} /></a>)}</Spoiler>)}</div>;
+    case "images": return <div className="block pics">{x.cells.map((c: Row, n: number) => <Spoiler key={c.key} on={!!c.spoiler}>{c.v.map((i: Row, k: number) => <a key={imageRef(i)} href={c.link?.url ?? fileUrl(db.id, imageRef(i))} title={c.link && `${c.link.label}を開く`} target="_blank" rel="noopener noreferrer"><Img of={imageRef(i)} alt={i.alt || r.title} lazy={n + k > 0} first={!(n + k)} /></a>)}</Spoiler>)}</div>;
+    case "media": return wrap(x.title, <>{x.cells.map((c: Row) => <Spoiler key={c.key} on={!!c.spoiler}><Players v={c.v} /></Spoiler>)}</>);
     case "fields": return wrap(x.title, <dl>{x.cells.map((c: Row, i: number) => <div key={i}><dt>{c.label}</dt><dd><Cell c={c} /></dd></div>)}</dl>, "facts");
     case "map": return <div className="block">{x.cells.map((c: Row) => <Spoiler key={c.key} on={!!c.spoiler}><MapView v={c.v} label={c.label} /></Spoiler>)}</div>;
     case "neighbors": return <nav className="block around" aria-label="前後">{x.rows.map((n: Row) => <div key={n.label}><small>{n.label}　{n.no} / {n.total}</small><p>{n.prev ? <A href={href(db.base, n.prev)}>← {n.prev.title}</A> : <span />}{n.next && <A href={href(db.base, n.next)}>{n.next.title} →</A>}</p></div>)}</nav>;
@@ -308,7 +310,7 @@ function Magazine({ items }: { items: Row[] }) {
   return <div className="mag">{items.map((x, i) => {
     const blank = <span className="noimg" aria-hidden>{icon || [...x.title][0]}</span>;
     return <A key={x.id} className={i ? "piece" : "piece first"} style={paint(x.color)} href={href(db.base, x)}>
-      <div className="shot">{x.image ? <Img of={x.image} lazy={i > 0} instead={blank} /> : blank}</div>
+      <div className="shot">{x.image ? <Img of={x.image} lazy={i > 0} first={!i} instead={blank} /> : blank}</div>
       <div>{x.mark && <span className="kick">{x.mark}</span>}<strong title={x.title}>{x.title}</strong>{i === 0 && x.summary && <p>{x.summary}</p>}
         <small>{(x.cells ?? []).map((c: Row, k: number) => <span key={k}>{c.items ? `${c.items.map((y: Row) => y.title).join("、")}${c.total > c.items.length ? ` ほか${c.total - c.items.length}件` : ""}` : <Cell c={c} />}</span>)}</small></div></A>;
   })}</div>;
