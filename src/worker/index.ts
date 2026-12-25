@@ -1,3 +1,4 @@
+import { constants, createGzip } from "node:zlib";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { AppError, invalid, originsOf, requireRole, withOrigin, type Ctx, type Row } from "../core/base";
 import { OPS, saveImage } from "../core/ops";
@@ -8,6 +9,11 @@ import { SERVICE } from "./pages";
 import { dbRoute, pageInput, splitPath } from "../shared/route";
 
 const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+/** かかった時間。Workerの時計は、データベースなどを待ったときにだけ進む */
+async function timed<T>(into: Record<string, number>, name: string, p: Promise<T>): Promise<T> {
+  const t = Date.now();
+  try { return await p; } finally { into[name] = Date.now() - t; }
+}
 const STATUS = { not_found: 404, forbidden: 403, invalid: 400, conflict: 409, too_large: 413, busy: 503 } as const;
 
 async function app(request: Request, env: WorkerEnv): Promise<Response> {
@@ -38,22 +44,20 @@ async function app(request: Request, env: WorkerEnv): Promise<Response> {
 /** 画面。HTMLを先に送り始め、最初の表示に要るデータを後ろに添えるので、画面からの往復が要らない */
 async function page(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
   const file = /\.[a-z0-9]+$/i.test(url.pathname) && !dbRoute(url.pathname);
+  const wants = !file && request.method === "GET" && request.headers.has("cookie");
+  const data = wants ? boot(request, env, url).catch((e) => void console.error("boot", e)) : undefined;
   const asset = await env.ASSETS.fetch(file ? request : new Request(new URL("/", url), { method: request.method }));
   let body = asset.body;
-  const data = !file && request.method === "GET" && asset.ok && body && request.headers.has("cookie") ? boot(request, env, url).catch((e) => void console.error("boot", e)) : undefined;
-  if (data && body) {
-    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-    const html = body;
-    void (async () => {
-      await html.pipeTo(writable, { preventClose: true });
-      const w = writable.getWriter();
-      const b = await data;
-      if (b) await w.write(new TextEncoder().encode(`<script type="application/json" id="boot">${JSON.stringify(b).replace(/</g, "\\u003c")}</script>`));
-      await w.close();
-    })().catch(() => {}); // 途中で閉じられた
-    body = readable;
+  const gzip = !!data && asset.ok && !!body && /\bgzip\b/.test(request.headers.get("accept-encoding") ?? "");
+  if (data && asset.ok && body) {
+    const tail = data.then((b) => (b ? `<script type="application/json" id="boot">${JSON.stringify(b).replace(/</g, "\\u003c")}</script>` : ""));
+    body = gzip ? gzipped(await new Response(body).text(), tail) : joined(body, tail);
   }
-  const res = new Response(body, asset);
+  const res = new Response(body, { status: asset.status, headers: asset.headers, encodeBody: gzip ? "manual" : "automatic" });
+  if (gzip) {
+    res.headers.set("content-encoding", "gzip");
+    res.headers.append("vary", "accept-encoding");
+  }
   if (!asset.ok) res.headers.set("cache-control", "no-store");
   if (!file) {
     for (const h of ["etag", "last-modified", "content-length"]) res.headers.delete(h);
@@ -65,26 +69,54 @@ async function page(request: Request, env: WorkerEnv, url: URL): Promise<Respons
   return res;
 }
 
+function joined(head: ReadableStream<Uint8Array>, tail: Promise<string>): ReadableStream<Uint8Array> {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  void (async () => {
+    await head.pipeTo(writable, { preventClose: true });
+    const w = writable.getWriter();
+    await w.write(new TextEncoder().encode(await tail));
+    await w.close();
+  })().catch(() => {}); // 途中で閉じられた
+  return readable;
+}
+/** 自分で圧縮し、先頭を書いたところで押し出す。配信網の圧縮に任せると、後ろのデータが揃うまで先頭も止まり、JavaScriptとCSSを取りに行くのが遅れる */
+function gzipped(head: string, tail: Promise<string>): ReadableStream<Uint8Array> {
+  const z = createGzip();
+  return new ReadableStream<Uint8Array>({
+    start(c) {
+      z.on("data", (b: Uint8Array) => c.enqueue(new Uint8Array(b)));
+      z.on("end", () => c.close());
+      z.on("error", (e) => c.error(e));
+      z.write(head);
+      z.flush(constants.Z_SYNC_FLUSH);
+      void tail.then((t) => z.end(t));
+    },
+    cancel: () => void z.destroy(),
+  });
+}
+
 const meOf = async (env: WorkerEnv, user: Ctx["user"]): Promise<Row> => {
   const { results } = await env.DB.prepare("SELECT d.slug, d.id FROM databases d LEFT JOIN members m ON m.database_id = d.id AND m.user_id = ? WHERE d.slug IS NOT NULL AND (m.user_id IS NOT NULL OR (d.deleted_at IS NULL AND ? = 1))").bind(user.id, Number(!!user.is_owner)).all<{ slug: string; id: string }>();
   return { user, mcp_url: `${env.APP_ORIGIN}/mcp`, origins: originsOf(env), slugs: Object.fromEntries(results.map((d) => [d.slug, d.id])) };
 };
 /** 最初の表示に要るもの。読めなかったものは入れず、画面が自分で読んでエラーを出す */
 async function boot(request: Request, env: WorkerEnv, url: URL): Promise<Row | undefined> {
-  const user = await currentUser(env, request);
+  const ms: Record<string, number> = {};
+  const user = await timed(ms, "auth", currentUser(env, request));
   if (!user) return;
   const ctx: Ctx = { env, user, actor: "human", via: "web", scopes: new Set(SCOPES) };
-  const read = (name: string, input: Row) => OPS.get(name)!.run(ctx, input).catch(() => undefined);
+  const read = (name: string, input: Row) => timed(ms, name, OPS.get(name)!.run(ctx, input)).catch(() => undefined);
   const db = dbRoute(url.pathname);
   const input = db && pageInput(db.ref, db.rest, url.searchParams);
-  const [me, databases, schema, page] = await Promise.all([meOf(env, user), splitPath(url.pathname).length ? undefined : read("list_databases", {}), db ? read("get_schema", { database_id: db.ref }) : undefined, input ? read("load_page", input) : undefined]);
-  return { me, databases, schema, page };
+  const [me, databases, schema, page] = await Promise.all([timed(ms, "me", meOf(env, user)), splitPath(url.pathname).length ? undefined : read("list_databases", {}), db ? read("get_schema", { database_id: db.ref }) : undefined, input ? read("load_page", input) : undefined]);
+  return { me, databases, schema, page, ms };
 }
 
 async function api(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
   const path = url.pathname;
   if (path === "/auth/logout" && request.method === "POST") return logout(env, request);
-  const user = await currentUser(env, request);
+  const ms: Record<string, number> = {};
+  const user = await timed(ms, "auth", currentUser(env, request));
   if (!user) return json({ error: { code: "unauthenticated", message: "ログインしてください" } }, 401);
   const ctx: Ctx = { env, user, actor: "human", via: "web", scopes: new Set(SCOPES) };
   const route = `${request.method} ${path}`;
@@ -96,7 +128,9 @@ async function api(request: Request, env: WorkerEnv, url: URL): Promise<Response
     const body = await request.json().catch(() => {
       throw invalid("JSONとして読めません");
     });
-    return json(await op.run(ctx, body));
+    const res = json(await timed(ms, "op", op.run(ctx, body)));
+    res.headers.set("server-timing", Object.entries(ms).map(([k, v]) => `${k};dur=${v}`).join(", "));
+    return res;
   }
   if (route === "GET /api/me") {
     return json(await meOf(env, user));

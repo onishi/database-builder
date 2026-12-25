@@ -212,12 +212,13 @@ export const relationsFor = (s: Row, table: Row): { rel: Row; dir: "out" | "in";
 export const fileUrl = (db: string, ref: string) => (ref.startsWith("https://") ? ref : `/files/${db}/${ref}`);
 export const imageRef = (x: Row): string => x.asset ?? x.url ?? "";
 /** 画像。ほかのサイトの画像は消えることがあるので、読めなければそう表示する。文が入らない小さな枠では、代わりに出すものを instead で渡す */
-export function Img({ of, alt = "", className, lazy, instead }: { of: string; alt?: string; className?: string; lazy?: boolean; instead?: ReactNode }) {
+export function Img({ of, alt = "", className, lazy, first, instead }: { of: string; alt?: string; className?: string; lazy?: boolean; /** 開いてすぐ見える大きな画像。ほかより先に取りに行く */ first?: boolean; instead?: ReactNode }) {
   const db = useDb();
   const [bad, setBad] = useState("");
   if (bad === of && instead) return <>{instead}</>;
   if (bad === of) return <span className={`broken ${className ?? ""}`} role="img" aria-label={alt || "画像"}>画像を読み込めません</span>;
-  return <img className={className} src={fileUrl(db.id, of)} alt={alt} loading={lazy ? "lazy" : undefined} decoding="async" referrerPolicy="no-referrer" onError={() => setBad(of)} />;
+  // 属性は書いた順に付く。src を後ろに置かないと、loading などが効く前に取りに行くブラウザーがある
+  return <img className={className} loading={lazy ? "lazy" : undefined} fetchPriority={first ? "high" : undefined} decoding="async" referrerPolicy="no-referrer" src={fileUrl(db.id, of)} alt={alt} onError={() => setBad(of)} />;
 }
 /** 一覧の小さな画像。画像がないか、読み込めなければ、名前の頭文字を出す */
 export function Cover({ x }: { x: Row }) {

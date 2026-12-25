@@ -1,3 +1,4 @@
+import { constants, gunzipSync } from "node:zlib";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { originsOf, sha256, withOrigin, type Row } from "../src/core/base";
@@ -46,7 +47,8 @@ describe("HTTP", () => {
     const c = await makeCtx();
     const h = await session(c.user.id);
     const post = (headers: Record<string, string>) => req("/api/op/list_databases", { method: "POST", headers, body: "{}" });
-    expect((await post(h)).status).toBe(200);
+    const ok = await post(h);
+    expect([ok.status, ok.headers.get("server-timing")]).toEqual([200, expect.stringMatching(/^auth;dur=\d+, op;dur=\d+$/)]);
     expect((await post({ ...h, origin: "https://evil.example" })).status).toBe(403);
     expect((await post({ cookie: h.cookie })).status).toBe(403);
     await env.DB.prepare("UPDATE sessions SET expires_at = 1").run();
@@ -89,7 +91,8 @@ describe("HTTP", () => {
     const heads = { [c.user.id]: await session(c.user.id), [other.user.id]: await session(other.user.id) };
     const open = async (path: string, user?: string) => { const r = await req(path, user ? { headers: heads[user] } : {}, { ASSETS }); return { r, text: await r.text() }; };
     const path = `/d/${id}/r/${w.records[0].id}`;
-    expect((await open(`/${id}/r/${w.records[0].id}`, c.user.id)).text).toBe((await open(path, c.user.id)).text);
+    const steady = (t: string) => t.replace(/"ms":\{[^}]*\}/, ""); // かかった時間は毎回違う
+    expect(steady((await open(`/${id}/r/${w.records[0].id}`, c.user.id)).text)).toBe(steady((await open(path, c.user.id)).text));
     expect((await open("/mcp-tools")).text).toBe("<html>画面</html>"); // MCPの入口（/mcp）とは混ざらない
     const { r, text } = await open(path, c.user.id);
     expect(r.headers.get("cache-control")).toBe("private, no-store");
@@ -97,6 +100,15 @@ describe("HTTP", () => {
     expect(text.match(/<\/script>/g)).toHaveLength(1);
     const data = JSON.parse(/id="boot">(.*)<\/script>/s.exec(text)![1]);
     expect([data.me.user.id, data.schema.database.id, data.page.record.title]).toEqual([c.user.id, id, "</script><b>題名"]);
+    expect(Object.keys(data.ms).sort()).toEqual(["auth", "get_schema", "load_page", "me"]);
+    // 圧縮できる相手には、データを待たずに先頭を送り、つなげると同じ中身になる
+    const z = await req(path, { headers: { ...heads[c.user.id], "accept-encoding": "gzip" } }, { ASSETS });
+    expect(z.headers.get("content-encoding")).toBe("gzip");
+    const parts: Uint8Array[] = [];
+    for await (const p of z.body!) parts.push(p);
+    const plain = (xs: Uint8Array[]) => gunzipSync(Buffer.concat(xs), { finishFlush: constants.Z_SYNC_FLUSH }).toString();
+    expect(parts.map((_, i) => plain(parts.slice(0, i + 1)))).toContain("<html>画面</html>");
+    expect(steady(plain(parts))).toBe(steady(text));
     const no = (await open(path, other.user.id)).text;
     expect(no).toContain('id="boot"');
     expect(no).not.toContain("題名");
