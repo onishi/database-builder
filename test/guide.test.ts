@@ -103,3 +103,14 @@ it("ルーチンの手順は頼まれたときだけ渡し、実行の記録を�
   await expect(save([{ name: "A", steps: "x" }, { name: "a", steps: "y" }])).rejects.toThrow("重複");
   await expect(save([{ id: "rtn_x", name: "A", steps: "x" }])).rejects.toThrow("ルーチン");
 });
+
+it("定義を変えると、ルールの見直しを促す。所有者でなければ、文章を示すよう伝える", async () => {
+  await make();
+  const guest = asAi(await makeCtx());
+  await env.DB.prepare("INSERT INTO members (database_id, user_id, role) VALUES (?,?,'editor')").bind(db, guest.user.id).run();
+  const add = (x: Ctx, key: string, o: Row = {}) => run(x, "update_schema", { database_id: db, operations: [{ op: "add_field", table: "news", key, name: `項目${key}`, type: "text" }], ...o });
+  expect((await add(ai, "a1")).next).toContain("update_guide");
+  expect((await add(guest, "a2")).next).toContain("所有者だけ");
+  expect((await add(ai, "a3", { dry_run: true })).next).toBeUndefined();
+  expect((await add(c, "a4")).next).toBeUndefined();
+});
