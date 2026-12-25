@@ -40,7 +40,7 @@ function PageForm({ x, up, t }: { x: Row; up: (p: Row) => void; t: Row }) {
   const all: Opt[] = [...fieldOpts(t), ...stepOpts(s, t)];
   switch (x.type) {
     case "fields": return <><Txt label="見出し" v={x.title} set={(title) => up({ title })} /><Many label="出す項目" v={x.fields} opts={all} set={(fields) => up({ fields })} /></>;
-    case "summary": return <Txt label="見出し" v={x.title} set={(title) => up({ title })} />;
+    case "summary": return <><Txt label="見出し" v={x.title} set={(title) => up({ title })} /><Check label="登録済みの名前をリンクにする" v={x.links} set={(links) => up({ links: links || undefined })} /></>;
     case "text": return <><Pick label="項目" v={x.field} opts={fieldOpts(t, ["markdown", "text"])} set={(field) => up({ field })} /><Txt label="見出し" v={x.title} set={(title) => up({ title })} /><Check label="最初は折りたたむ" v={x.fold} set={(fold) => up({ fold })} /></>;
     case "images": return <Pick label="項目" none="すべての画像" v={x.field} opts={fieldOpts(t, ["image"])} set={(field) => up({ field })} />;
     case "media": return <><Pick label="項目" none="すべての音楽・動画" v={x.field} opts={fieldOpts(t, ["media"])} set={(field) => up({ field })} /><Txt label="見出し" v={x.title} set={(title) => up({ title })} /></>;

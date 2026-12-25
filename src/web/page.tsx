@@ -114,7 +114,7 @@ function Block({ x, m, side, reload }: { x: Row; m: Row; side?: boolean; reload:
   const wrap = (title: ReactNode, body: ReactNode, cls = "") => x.fold ? <details className={`block ${cls}`}><summary>{title}</summary>{body}</details> : <section className={`block ${cls}`}>{title && <h2>{title}</h2>}{body}</section>;
   switch (x.type) {
     case "body": return <div className="block"><Prose html={r.html.body} record={r} onPinned={reload} /></div>;
-    case "summary": return wrap(x.title, <p>{r.summary}</p>);
+    case "summary": return wrap(x.title, x.links && r.html.summary ? <Prose html={r.html.summary} record={r} onPinned={reload} /> : <p>{r.summary}</p>);
     case "text": return wrap(x.title, <Spoiler on={x.spoiler}>{x.plain !== undefined ? <p>{x.plain}</p> : <Prose html={r.html[x.key]} record={r} onPinned={reload} />}</Spoiler>);
     case "images": return <div className="block pics">{x.cells.map((c: Row, n: number) => <Spoiler key={c.key} on={!!c.spoiler}>{c.v.map((i: Row, k: number) => <a key={imageRef(i)} href={c.link?.url ?? fileUrl(db.id, imageRef(i))} title={c.link && `${c.link.label}を開く`} target="_blank" rel="noopener noreferrer"><Img of={imageRef(i)} alt={i.alt || r.title} lazy={n + k > 0} first={!(n + k)} /></a>)}</Spoiler>)}</div>;
     case "media": return wrap(x.title, <>{x.cells.map((c: Row) => <Spoiler key={c.key} on={!!c.spoiler}><Players v={c.v} /></Spoiler>)}</>);

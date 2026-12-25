@@ -58,10 +58,17 @@ export async function loadDictionary(db: D1Database, s: Schema, tx?: Tx): Promis
   return dict;
 }
 
-/** リンクの対象になる文章。本文と markdown 型のフィールド。 */
+/** 詳細ページの設定で、短い説明の名前をリンクにすると選んだテーブルか */
+const linksSummary = (s: Schema, tableId: string): boolean => {
+  const p = s.database.design[`page.${tableId}`];
+  return !!p && [p.main, p.side, p.bottom, ...(p.tabs ?? []).map((x: Row) => x.blocks)].some((xs) => xs?.some((x: Row) => x.type === "summary" && x.links));
+};
+
+/** リンクの対象になる文章。本文と markdown 型のフィールド。選んだテーブルでは短い説明も。 */
 export function documentsOf(s: Schema, r: Row): { field: string; text: string }[] {
   return [
     { field: "body", text: r.body as string },
+    ...(linksSummary(s, r.table_id) ? [{ field: "summary", text: r.summary as string }] : []),
     ...fieldsOf(s, r.table_id).filter((f) => f.type === "markdown" && r.props[f.id]).map((f) => ({ field: f.id, text: r.props[f.id] as string })),
   ].filter((d) => d.text);
 }
@@ -257,7 +264,7 @@ export async function writeRecords(tx: Tx, inputs: RecordInput[]): Promise<Row> 
         assign(tx, r, `props.${f.id}`, parseValue(f, v), f.name);
       }
       for (const p of inp.pins ?? []) {
-        const field = p.field === "body" ? "body" : fieldOrThrow(s, r.table_id, p.field).id;
+        const field = p.field === "body" || p.field === "summary" ? p.field : fieldOrThrow(s, r.table_id, p.field).id;
         const surface = normalize(p.surface);
         const old = (r.pins as Pin[]).find((x) => x.field === field && x.surface === surface && x.manual === p.manual);
         if (old?.by === "human" && tx.origin !== "human") {
