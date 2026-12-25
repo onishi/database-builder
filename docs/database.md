@@ -1,12 +1,12 @@
 # データベースの設計
 
-2026-12-24時点の実装。考え方は[SPEC.md](../SPEC.md)の4章と5章、列の正本は[migrations/](../migrations/)にある。
+2026-12-25時点の実装。考え方は[SPEC.md](../SPEC.md)の4章と5章、列の正本は[migrations/](../migrations/)にある。
 
 ## 保存先
 
 | 保存先 | 名前 | 入れるもの |
 | --- | --- | --- |
-| D1（`DB`） | `database-builder` | 利用者、定義、レコード、出典、履歴のすべて。21テーブル |
+| D1（`DB`） | `database-builder` | 利用者、定義、レコード、出典、履歴のすべて。24テーブル |
 | R2（`FILES`） | `database-builder` | 画像 `<データベースID>/<画像ID>`、夜間の控え `backups/<日付>/…` |
 | KV（`OAUTH_KV`） | — | MCPのOAuth。中身はWorkers OAuth Providerが管理する |
 
@@ -58,6 +58,7 @@ erDiagram
   | `opt` | 選択肢（`fields.config`の中） | `cs` | 変更セット |
   | `rlt` | リレーションの定義 | `inv` | 招待 |
   | `rec` / `rel` | レコード / つながり | `mcp` | MCP接続 |
+  | `rule` | ゴール（`settings.rules`の中） | `rtn` | ルーチン（`settings.routines`の中） |
 
 - **日時**：`created_at`などはISO 8601のUTC文字列。`sessions`と`login_states`の`expires_at`だけはミリ秒の整数。
 - **真偽値**：0か1の整数。
@@ -135,7 +136,7 @@ erDiagram
 | `members` | `(user_id)` |
 | `invites` | `(database_id)`、一意 `(token_hash)` |
 | `tables`、`fields`、`relation_types`、`views`、`assets` | `(database_id)` |
-| `records` | `(database_id, table_id, deleted_at, title)` |
+| `records` | `(database_id, table_id, deleted_at, title)`、`(merged_into)`（統合された行だけ） |
 | `relations` | `(from_id, relation_type_id)`、`(to_id, relation_type_id)`、`(database_id)` |
 | `sources` | `(database_id, url)` |
 | `source_snapshots` | `(source_id)` |
@@ -166,6 +167,7 @@ erDiagram
 | `select` | 選択肢IDの配列。1つだけ選ぶ設定でも配列 | `options`（`[{"id": "opt_…", "name": "…"}]`）、`multiple` |
 | `url` | 文字列 | `unique` |
 | `image` | `[{"asset": "ast_…", "alt": ""}]`、または`[{"url": "https://…", "alt": ""}]` | `multiple`、`fill_from`（取得元の`url`型のフィールドID） |
+| `media` | `[{"url": "https://…", "title": "曲名"}]`。30件まで。`title`は省略できる。URLは決まった形に直して保存する | — |
 | `location` | `{"lat": 34.9949, "lng": 135.785, "address": "…"}`。`address`は省略できる | — |
 
 どの型にも`spoiler`（ネタバレ扱い）を付けられる。型ごとの検証と変換は`src/core/fieldtypes.ts`にある。
@@ -187,7 +189,19 @@ erDiagram
 [{"field": "body", "surface": "アイアンマン", "manual": true, "to": "rec_…", "by": "save"}]
 ```
 
-`pins`は、文章の中の表記からリンク先への対応。`field`は`body`かフィールドID、`surface`は正規化した表記、`manual`は`[[ ]]`のリンクかどうか。`by`は`human` / `ai` / `save`（保存時に自動で固定）。
+`pins`は、文章の中の表記からリンク先への対応。`field`は`body`、`summary`、フィールドIDのどれか、`surface`は正規化した表記、`manual`は`[[ ]]`のリンクかどうか。`by`は`human` / `ai` / `save`（保存時に自動で固定）。
+
+### `settings`（`databases`）
+
+運用の設定。キー単位で履歴に残り、所有者だけが変えられる。検証は`src/core/guide.ts`にある。
+
+| キー | 中身 |
+| --- | --- |
+| `guide` | ルールの文章 |
+| `rules` | ゴールの配列。`id`、`name`、`table_id`、`filters?`、`require`（`summary`などの共通属性、フィールドID、`<リレーションID>:out`か`:in`）、`how?`（進め方） |
+| `routines` | ルーチンの配列。`id`、`name`、`steps`（手順） |
+
+ルーチンの最後の実行は`routine_runs`、ゴールの対象から外したレコードは`todo_skips`に持つ。
 
 ### `theme`と`design`（`databases`）
 
@@ -216,11 +230,11 @@ erDiagram
 - `search_text`はレコードの保存時に作る。タイトル、ふりがな、別名、短い説明、本文、フィールドの値を、正規化してつなげたもの。
 - 1レコードの大きさは、およそ1.9MB以内に制限する。
 
-`runTx`を通らず、履歴に残らない書き込みは次のとおり：ログイン、MCP接続、参加者と招待、個人の記録、データベースの新規作成と読み込み（作成後の変更は残る）、画像の保存、出典の題名と信頼度の修正、要確認を済みにする操作、完全削除（件数の記録だけを残す）。
+`runTx`を通らず、履歴に残らない書き込みは次のとおり：ログイン、MCP接続、参加者と招待、個人の記録、データベースの新規作成と読み込み（作成後の変更は残る）、画像の保存、出典の題名と信頼度の修正、要確認を済みにする操作、URL先を見に行った結果、ゴールの対象からの除外、ルーチンの実行の記録、完全削除（件数の記録だけを残す）。
 
 ## 読むときに計算するもの
 
-保存せず、開くたびに計算する：本文のリンク、バックリンク、つながりの件数、「6/8公演」のような回数、絞り込みの件数、比較の表、未入力の必須項目。
+保存せず、開くたびに計算する：本文のリンク、バックリンク、つながりの件数、「6/8公演」のような回数、絞り込みの件数、比較の表、未入力の必須項目、ゴールまでのタスク。
 
 自動リンクの用語辞書は、`revision`ごとにWorkerのメモリーに置く。
 
@@ -230,7 +244,7 @@ erDiagram
 | --- | --- | --- |
 | 削除 | `deleted_at`を入れる。つながりの行は残り、画面から隠れる | 変えない |
 | 統合 | 消える側に`deleted_at`と`merged_into`を入れる。つながりは残す側へ付け替え、IDで開くと残した側へ移る | 変えない |
-| 完全削除（ごみ箱から） | 本体、つながり、履歴、引用、要確認、個人の記録を消す。フィールドなら、残るレコードと履歴からもその値を取り除く | どこからも参照されない画像を消す |
+| 完全削除（ごみ箱から） | 本体、つながり、履歴、引用、要確認、個人の記録、URL先を見に行った結果、ゴールの対象外の記録を消す。フィールドなら、残るレコードと履歴からもその値を取り除く | どこからも参照されない画像を消す |
 | データベースの完全削除 | そのデータベースの行をすべて消す | 画像をすべて消す |
 
 完全削除をしても、夜間の控えとTime Travelには、保存期間が過ぎるまで残る。
@@ -238,8 +252,8 @@ erDiagram
 ## 控えと書き出し
 
 - **夜間**：毎日18:17（UTC。日本時間の3:17）に、ごみ箱にないデータベースをそれぞれ`backups/<日付>/<データベースID>.json`へ書き出し、60日を過ぎたものを消す。個人の記録は`user_notes.json`に分ける。同じ処理で、期限切れの`sessions`と`login_states`も消す。
-- **書き出しの形式**：`{"format": "database-builder", "version": 1, …}`。定義、レコード、つながり、ビュー、見せ方、画像の情報、出典、引用を含む。含まないのは、履歴、要確認、参加者、招待、ごみ箱の中身、URLの名前（`slug`）。画面と MCP からの書き出しには、本人の個人の記録だけを添える。
-- **読み込み**：IDをすべて振り直し、新しいデータベースとして作る。ZIPには画像の本体が入り、JSONには入らない。
+- **書き出しの形式**：`{"format": "database-builder", "version": 1, …}`。定義、レコード、つながり、ビュー、見せ方、運用（対象外の理由と、ルーチンの最後の実行も）、画像の情報、出典、引用を含む。含まないのは、履歴、要確認、URL先を見に行った結果、参加者、招待、ごみ箱の中身、URLの名前（`slug`）。画面と MCP からの書き出しには、本人の個人の記録だけを添える。
+- **読み込み**：IDを振り直し（ゴールとルーチンのIDは、データベースの中だけで使うのでそのまま）、新しいデータベースとして作る。ZIPには画像の本体が入り、JSONには入らない。
 
 復元の手順は[README](../README.md#復元)にある。
 
@@ -253,7 +267,7 @@ erDiagram
 | `0004_slug.sql` | `databases.slug` |
 | `0005_page_fetches.sql` | `page_fetches` |
 | `0006_todo_skips.sql` | `todo_skips` |
-| `0007_merged_index.sql` | 統合したレコードの引用を探すときに、全件を読まないようにする。統合されたものだけを載せる |
+| `0007_merged_index.sql` | `records.merged_into`の部分索引。詳細を開くたびの全件の読み通しをなくす |
 | `0008_routine_runs.sql` | `routine_runs` |
 
 列を足すときは、マイグレーションのほかに次も直す：`src/core/tx.ts`の`ENTITIES`（履歴と取り消し）、`src/core/portable.ts`の`TABLES`（書き出し）、`src/core/purge.ts`（完全削除）、この文書。
