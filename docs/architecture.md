@@ -1,6 +1,6 @@
 # 実装の構成
 
-2026-12-24時点の実装。何を作るかは[SPEC.md](../SPEC.md)、データの持ち方は[database.md](database.md)、選んだ理由は[decisions/](decisions/)にある。
+2026-12-25時点の実装。何を作るかは[SPEC.md](../SPEC.md)、データの持ち方は[database.md](database.md)、選んだ理由は[decisions/](decisions/)にある。
 
 ## コードの地図
 
@@ -30,9 +30,10 @@ flowchart LR
 | `src/core/members.ts`、`notes.ts`、`table.ts` | 参加者と招待、個人の記録、表としての読み書き |
 | `src/worker/index.ts` | HTTPの入口、画面のHTML、画像の配信、夜間の処理 |
 | `src/worker/auth.ts`、`users.ts` | wagaya-authでのログイン、OAuthゲートウェイ、使える人の判定 |
-| `src/worker/mcp.ts` | 操作の一覧からMCPツールを作る |
-| `src/shared` | 画面とサーバーの両方で使う処理。自動リンク、文字の正規化、貼り付けの解析、URLの解釈 |
-| `src/web` | 画面。`main.tsx`が入口、`view.tsx`と`page.tsx`が閲覧、`editing.tsx`から先が編集（別ファイルに分けて後から読む）。`diagram.ts`は本文のMermaidを図にする（図があるときだけ読み込む） |
+| `src/worker/mcp.ts` | 操作の一覧からMCPツールを作る。AIに最初に渡す説明（`instructions`）もここにある |
+| `src/worker/pages.ts` | Reactを使わない画面（招待、接続の許可など）のHTML |
+| `src/shared` | 画面とサーバーの両方で使う処理。自動リンク、文字の正規化、貼り付けの解析、画面のURLの解釈、再生できるサービスのURLの見分け |
+| `src/web` | 画面。`main.tsx`が入口、`view.tsx`と`page.tsx`が閲覧、`editing.tsx`から先が編集（別ファイルに分けて後から読む）。`data.ts`は通信と先読みの控え、`player.tsx`は音楽と動画のプレイヤー、`guide.tsx`は運用の画面。`diagram.ts`は本文のMermaidを図にする（図があるときだけ読み込む） |
 
 閲覧ページの中身は`page.ts`がサーバーで組み立てる。画面はそれを描き、MCPの`preview_page`は同じものを文章にして返す。
 
@@ -81,7 +82,9 @@ flowchart LR
 | `search_records`、`query_view` | 1ページ200件（既定50件） |
 | `get_records` | 50件 |
 | `get_todo` | 50件（既定20件） |
+| `skip_todo` | 200件 |
 | ルール、ゴール、ルーチン | 1万文字、20個（進め方は3,000文字）、20個（手順は5,000文字） |
+| `media`型の項目 | 1つの項目に30件 |
 | 画像 | 10MB。PNG、JPEG、WebP、GIF、AVIF |
 | 書き出しのZIP | 画像の合計60MB |
 | 読み込むファイル | 70MB |
@@ -116,7 +119,7 @@ flowchart LR
 | `/…/t/<テーブル>` | 一覧。`v`ビュー、`k`形、`q`検索語、`f`絞り込み、`o`と`s`並び順 |
 | `/…/r/<レコードID>` | 詳細。`tab`で選んだタブ |
 | `/…/search`、`/notes`、`/members` | 検索、自分の記録、参加者 |
-| `/…/edit/…` | 編集。`t/<テーブル>`、`r/<ID>`、`new/<テーブル>`、`schema`、`design`、`views`、`review`、`sources`、`history`、`trash`、`settings` |
+| `/…/edit/…` | 編集。`t/<テーブル>`、`r/<ID>`、`new/<テーブル>`、`schema`、`design`、`views`、`guide`（運用）、`review`、`sources`、`history`、`trash`、`settings` |
 
 ## 設定値
 
@@ -139,5 +142,8 @@ flowchart LR
 | `sharing.test.ts` | 招待、役割、個人の記録、完全削除、表の一括入力 |
 | `worker.test.ts` | ログイン、ホスト名、画像、夜間の書き出し、5,000件での速さ |
 | `links.test.ts`、`image.test.ts`、`slug.test.ts` | 自動リンク、画像、URLの名前 |
+| `linked.test.ts`、`magazine.test.ts` | 一覧の中のつながる相手の並べ替え、記事向きの見せ方 |
+| `fill.test.ts`、`media.test.ts` | URL先からの画像の登録、音楽と動画のURLとプレイヤー |
+| `guide.test.ts` | ルール、ゴールとタスク、ルーチン |
 
 操作を足すときは、`ops.ts`の定義、画面、テスト、SPECの8.3とこの一覧をそろえる。
