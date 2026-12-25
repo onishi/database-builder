@@ -18,6 +18,8 @@ export interface Env {
   WAGAYA_CLIENT_SECRET?: string;
   OWNER_EMAIL?: string;
   DEV_LOGIN?: string;
+  /** 公開した版。wrangler.jsonc の version_metadata */
+  VERSION?: WorkerVersionMetadata;
 }
 
 export interface Ctx {

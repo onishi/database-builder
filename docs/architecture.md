@@ -27,6 +27,7 @@ flowchart LR
 | `src/core/guide.ts` | 運用（ルール、ゴール、ルーチン）。ゴールまでのタスクを数える |
 | `src/core/history.ts`、`purge.ts`、`portable.ts` | 履歴と取り消し、完全削除、書き出しと読み込み |
 | `src/core/design.ts`、`page.ts`、`compare.ts`、`tree.ts` | 見せ方の設定、閲覧ページの組み立て、並びの比較、返信のツリー |
+| `src/core/topcache.ts` | トップの計算結果の控え |
 | `src/core/members.ts`、`notes.ts`、`table.ts` | 参加者と招待、個人の記録、表としての読み書き |
 | `src/worker/index.ts` | HTTPの入口、画面のHTML、画像の配信、夜間の処理 |
 | `src/worker/auth.ts`、`users.ts` | wagaya-authでのログイン、OAuthゲートウェイ、使える人の判定 |
@@ -128,6 +129,7 @@ flowchart LR
 | `APP_ORIGIN` | `wrangler.jsonc` | 主なURL |
 | `ALT_ORIGINS` | `wrangler.jsonc` | ほかに受け付けるURL。空白区切り |
 | `WAGAYA_ISSUER`、`WAGAYA_CLIENT_ID` | `wrangler.jsonc` | ログインの接続先 |
+| `VERSION` | `wrangler.jsonc` | 公開した版のID。Cloudflareが入れる |
 | `WAGAYA_CLIENT_SECRET`、`OWNER_EMAIL` | Workerのシークレット | gitに入れない |
 | `DEV_LOGIN` | 手元の`.dev.vars` | `localhost`でだけ働く開発用ログイン |
 

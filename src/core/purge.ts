@@ -76,6 +76,7 @@ export async function purgeItems(ctx: Ctx, databaseId: string, ids: string[]): P
       DB.prepare(`DELETE FROM review_items WHERE database_id = ? AND (record_id ${IN} OR relation_id ${IN} OR target_key ${IN})`).bind(databaseId, R, L, F),
       DB.prepare(`DELETE FROM page_fetches WHERE database_id = ? AND (record_id ${IN} OR field_id ${IN})`).bind(databaseId, R, F),
       DB.prepare(`DELETE FROM todo_skips WHERE database_id = ? AND record_id ${IN}`).bind(databaseId, R),
+      DB.prepare("DELETE FROM top_cache WHERE database_id = ?").bind(databaseId),
       DB.prepare(`DELETE FROM user_notes WHERE database_id = ? AND record_id ${IN}`).bind(databaseId, R),
       DB.prepare(`DELETE FROM relations WHERE database_id = ? AND id ${IN}`).bind(databaseId, L),
       DB.prepare(`UPDATE records SET merged_into = NULL WHERE database_id = ? AND merged_into ${IN}`).bind(databaseId, R),
@@ -106,7 +107,7 @@ export async function purgeDatabase(ctx: Ctx, databaseId: string, confirmName: s
   const d = await DB.prepare("SELECT name, deleted_at FROM databases WHERE id = ?").bind(databaseId).first<Row>();
   if (!d?.deleted_at) throw invalid("先にデータベースをごみ箱に入れてください");
   if (d.name !== confirmName) throw invalid("名前が一致しません");
-  const by = ["changes", "change_sets", "citations", "review_items", "page_fetches", "todo_skips", "routine_runs", "user_notes", "relations", "records", "fields", "relation_types", "views", "tables", "assets", "invites", "members"];
+  const by = ["changes", "change_sets", "citations", "review_items", "page_fetches", "todo_skips", "routine_runs", "top_cache", "user_notes", "relations", "records", "fields", "relation_types", "views", "tables", "assets", "invites", "members"];
   // 途中で復元されていたら何も消さない
   const guard = DB.prepare("UPDATE databases SET revision = CASE WHEN deleted_at IS NOT NULL THEN revision + 1 ELSE NULL END WHERE id = ?").bind(databaseId);
   await DB.batch([

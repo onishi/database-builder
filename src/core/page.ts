@@ -462,10 +462,9 @@ async function rankWithin(db: D1Database, s: Schema, q: { table: string; filters
   return rows.sort((a, b) => at.get(a.id)! - at.get(b.id)!).slice(0, limit);
 }
 
-export async function topPage(db: D1Database, s: Schema): Promise<Row> {
+export async function topPage(db: D1Database, s: Schema, today: string): Promise<Row> {
   const b = new Builder(db, s);
   const list = await topOf(db, s);
-  const today = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
   const tableName = (id: string) => b.tables.get(id)?.name;
   const need = list.some((x) => x.type === "tables");
   const n = need ? new Map((await db.prepare("SELECT table_id, count(*) AS n FROM records WHERE database_id = ? AND deleted_at IS NULL GROUP BY table_id").bind(s.database.id).all<Row>()).results.map((r) => [r.table_id, r.n])) : new Map();

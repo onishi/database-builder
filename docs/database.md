@@ -117,6 +117,7 @@ erDiagram
 | `page_fetches` | `record_id`, `field_id`, `database_id`, `url`, `status`, `error?`, `fetched_at` | 主キーは`(record_id, field_id)`。`status`は`found` / `blocked` / `none` / `refused` / `failed`。URL先から画像を埋めた最後の結果。履歴と書き出しの対象外 |
 | `todo_skips` | `database_id`, `rule_id`, `record_id`, `reason`, `user_id`, `created_at` | 主キーは`(database_id, rule_id, record_id)`。ゴールの対象から外したレコードと理由。`rule_id`はゴールのID。履歴の対象外。書き出しには含める |
 | `routine_runs` | `database_id`, `routine_id`, `done_at`, `note`, `user_id` | 主キーは`(database_id, routine_id)`。ルーチンの最後の実行。履歴の対象外。書き出しには含める |
+| `top_cache` | `database_id`, `revision`, `day`, `version`, `page` | 主キーは`database_id`。トップの計算結果の控え。消しても作り直される。履歴と書き出しの対象外 |
 
 ### 履歴
 
@@ -238,6 +239,8 @@ erDiagram
 
 自動リンクの用語辞書は、`revision`ごとにWorkerのメモリーに置く。
 
+トップの計算結果だけは`top_cache`に控える。`revision`、日付（日本時間）、公開した版がすべて今と同じときだけ使うので、書き込みの直後に古い内容は出ない。役割の確認は、控えを使うときも毎回行う。
+
 ## 削除
 
 | 操作 | D1 | R2 |
@@ -269,5 +272,6 @@ erDiagram
 | `0006_todo_skips.sql` | `todo_skips` |
 | `0007_merged_index.sql` | `records.merged_into`の部分索引。詳細を開くたびの全件の読み通しをなくす |
 | `0008_routine_runs.sql` | `routine_runs` |
+| `0009_top_cache.sql` | `top_cache` |
 
 列を足すときは、マイグレーションのほかに次も直す：`src/core/tx.ts`の`ENTITIES`（履歴と取り消し）、`src/core/portable.ts`の`TABLES`（書き出し）、`src/core/purge.ts`（完全削除）、この文書。

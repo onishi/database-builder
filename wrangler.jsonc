@@ -32,5 +32,6 @@
   ],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "database-builder" }],
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "a17ddff326294987abcae03cd81b41dd" }],
+  "version_metadata": { "binding": "VERSION" },
   "triggers": { "crons": ["17 18 * * *"] }
 }
