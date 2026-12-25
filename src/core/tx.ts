@@ -28,11 +28,11 @@ export function parseRow(type: EntityType, row: Row): Row {
   return out;
 }
 
-/** 変更の記録用に平らにする。props、origins、design は項目ごとに戻せるよう分ける。 */
+/** 変更の記録用に平らにする。props、origins、design、settings は項目ごとに戻せるよう分ける。 */
 export function flatten(type: EntityType, row: Row): Row {
   const out: Row = {};
   for (const c of ENTITIES[type].cols) {
-    if (c === "props" || c === "origins" || c === "design") for (const [k, v] of Object.entries(row[c] ?? {})) out[`${c}.${k}`] = v;
+    if (c === "props" || c === "origins" || c === "design" || c === "settings") for (const [k, v] of Object.entries(row[c] ?? {})) out[`${c}.${k}`] = v;
     else out[c] = row[c] ?? null;
   }
   return out;
@@ -51,7 +51,7 @@ export function setPath(row: Row, path: string, v: unknown): void {
   }
 }
 const split = (path: string): [string, string | undefined] => {
-  const m = /^(props|origins|design)\.(.+)$/.exec(path);
+  const m = /^(props|origins|design|settings)\.(.+)$/.exec(path);
   return m ? [m[1], m[2]] : [path, undefined];
 };
 export const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

@@ -1,6 +1,7 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { AppError, invalid, newId, now, type Ctx, type Row } from "./base";
 import { safeDesign, safeTheme } from "./design";
+import { safeSettings } from "./guide";
 import { imageType } from "./fetch";
 import { TYPES, FIELD_TYPES, isEmpty, parseDate, type FieldType } from "./fieldtypes";
 import { normalize } from "../shared/text";
@@ -52,6 +53,8 @@ export async function exportData(db: D1Database, databaseId: string, userId?: st
   const f = new Set(out.fields.map((x: Row) => x.id));
   for (const r of [...out.records, ...out.relations]) r.props = Object.fromEntries(Object.entries(r.props).filter(([k]) => f.has(k)));
   for (const r of out.records) r.pins = r.pins.filter((p: Row) => rec.has(p.to));
+  const skips = await db.prepare("SELECT rule_id, record_id, reason FROM todo_skips WHERE database_id = ?").bind(databaseId).all<Row>();
+  out.todo_skips = skips.results.filter((x) => rec.has(x.record_id));
   if (userId) {
     const { results } = await db.prepare("SELECT record_id, rating, dates, memo, updated_at FROM user_notes WHERE database_id = ? AND user_id = ?").bind(databaseId, userId).all<Row>();
     const mine = results.filter((x) => rec.has(x.record_id)).map((x) => ({ ...x, dates: JSON.parse(x.dates) }));
@@ -136,8 +139,9 @@ export async function importData(ctx: Ctx, bytes: Uint8Array | Row, name?: strin
   }
 
   const db = ctx.env.DB;
+  const settings = safeSettings(d.database?.settings);
   const stmts = [
-    db.prepare("INSERT INTO databases (id, name, description, theme, settings, design, created_at) VALUES (?,?,?,?,?,?,?)").bind(id, String(name || d.database?.name || "読み込んだデータベース").slice(0, 100), String(d.database?.description ?? ""), JSON.stringify(safeTheme(d.database?.theme)), JSON.stringify(d.database?.settings ?? {}), JSON.stringify(safeDesign(d.database?.design)), at),
+    db.prepare("INSERT INTO databases (id, name, description, theme, settings, design, created_at) VALUES (?,?,?,?,?,?,?)").bind(id, String(name || d.database?.name || "読み込んだデータベース").slice(0, 100), String(d.database?.description ?? ""), JSON.stringify(safeTheme(d.database?.theme)), JSON.stringify(settings), JSON.stringify(safeDesign(d.database?.design)), at),
     db.prepare("INSERT INTO members (database_id, user_id, role) VALUES (?,?,'owner')").bind(id, ctx.user.id),
     db.prepare("INSERT INTO change_sets (id, database_id, user_id, mcp_connection_id, actor, via, summary, created_at) VALUES (?,?,?,?,?,?,?,?)").bind(cs, id, ctx.user.id, ctx.connectionId ?? null, "import", ctx.via, "書き出したデータの読み込み", at),
   ];
@@ -162,6 +166,10 @@ export async function importData(ctx: Ctx, bytes: Uint8Array | Row, name?: strin
     const rating = Number.isInteger(n.rating) && n.rating >= 1 && n.rating <= 5 ? n.rating : null;
     const dates = (Array.isArray(n.dates) ? n.dates : []).slice(0, 200).map((x: unknown) => parseDate(x).value);
     stmts.push(db.prepare("INSERT OR REPLACE INTO user_notes (user_id, record_id, database_id, rating, dates, memo, updated_at) VALUES (?,?,?,?,?,?,?)").bind(ctx.user.id, n.record_id, id, rating, JSON.stringify(dates), String(n.memo ?? "").slice(0, 20_000), at));
+  }
+  for (const k of Array.isArray(d.todo_skips) ? d.todo_skips : []) {
+    if (!recs.has(k?.record_id) || !settings.rules?.some((r: Row) => r.id === k.rule_id)) continue;
+    stmts.push(db.prepare("INSERT OR REPLACE INTO todo_skips (database_id, rule_id, record_id, reason, user_id, created_at) VALUES (?,?,?,?,?,?)").bind(id, k.rule_id, k.record_id, String(k.reason ?? "").slice(0, 300), ctx.user.id, at));
   }
   const missing: string[] = [];
   for (const a of d.assets ?? []) {

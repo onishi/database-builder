@@ -263,7 +263,7 @@ export function presentSchema(s: Schema, counts: Record<string, number> = {}): R
   const tables = active(s.tables as any[]);
   const keyOf = Object.fromEntries(tables.map((t) => [t.id, t.key]));
   return {
-    database: { id: s.database.id, slug: s.database.slug, name: s.database.name, description: s.database.description, theme: s.database.theme, settings: s.database.settings },
+    database: { id: s.database.id, slug: s.database.slug, name: s.database.name, description: s.database.description, theme: s.database.theme },
     tables: tables.map((t) => ({ id: t.id, key: t.key, name: t.name, description: t.description, title_template: t.title_template, autolink: !!t.autolink, record_count: counts[t.id] ?? 0, fields: fieldsOf(s, t.id).map(field) })),
     relations: activeRelations(s).map((r) => ({ id: r.id, key: r.key, name: r.name, inverse_name: r.inverse_name, from: keyOf[r.from_table_id], to: keyOf[r.to_table_id], from_table_id: r.from_table_id, to_table_id: r.to_table_id, ...flags(r), fields: fieldsOf(s, r.id).map(field) })),
     views: active(s.views as any[]).filter((v) => keyOf[v.table_id]).map((v) => ({ id: v.id, table: keyOf[v.table_id], table_id: v.table_id, name: v.name, kind: v.kind, config: v.config })),
