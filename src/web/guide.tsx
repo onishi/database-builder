@@ -6,7 +6,7 @@ type Opt = [string, string];
 const COLUMNS: Opt[] = [["summary", "短い説明"], ["body", "本文"], ["reading", "ふりがな"]];
 const OPS: Opt[] = [["eq", "が次と同じ"], ["neq", "が次と違う"], ["contains", "が次を含む"], ["gte", "が次以上・以降"], ["lte", "が次以下・以前"], ["empty", "が空"], ["not_empty", "が入っている"]];
 
-/** データベースの運用。タスク、ゴール、ルーチン、ルール。編集者は見るだけで、変えられるのは所有者 */
+/** データベースの運用。タスク、ゴール、ルーチン、ルール。編集者は見るだけで、変えられるのはDB 管理者 */
 export function GuidePage() {
   const db = useDb();
   const [at, setAt] = useState<At>({});
@@ -26,12 +26,12 @@ const toForm = (d: Row) => ({
 const lastRun = (r?: Row) => (r?.last_run ? `前回 ${when(r.last_run.at)}${r.last_run.note ? `（${r.last_run.note}）` : ""}` : "まだ実行の記録がありません");
 
 function View({ d }: { d: Row }) {
-  if (!d.goals.length && !d.routines.length && !d.guide) return <p className="empty">まだ何も決めていません。変えられるのは所有者だけです。</p>;
+  if (!d.goals.length && !d.routines.length && !d.guide) return <p className="empty">まだ何も決めていません。変えられるのはDB 管理者だけです。</p>;
   return <section className="panel">
     {d.goals.length > 0 && <><h2>ゴール</h2>{d.goals.map((r: Row) => <details className="part" key={r.id}><summary><span>{r.name}</span></summary><p className="pre">{r.how || "進め方はまだありません。"}</p></details>)}</>}
     {d.routines.length > 0 && <><h2>ルーチン</h2>{d.routines.map((r: Row) => <details className="part" key={r.id}><summary><span>{r.name}<small>{lastRun(r)}</small></span></summary><p className="pre">{r.steps}</p></details>)}</>}
     {d.guide && <><h2>ルール</h2><p className="pre">{d.guide}</p></>}
-    <p className="hint">変えられるのは所有者だけです。</p></section>;
+    <p className="hint">変えられるのはDB 管理者だけです。</p></section>;
 }
 
 const requireOpts = (s: Row, t: Row): Opt[] => [...COLUMNS, ...t.fields.map((f: Row) => [f.id, f.name] as Opt), ...relationsFor(s, t).map((x) => [`${x.rel.id}:${x.dir}`, x.label] as Opt)];

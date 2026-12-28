@@ -1,5 +1,5 @@
 /** 参加者と招待。画面だけで行い、MCPには出さない（SPEC 8.4） */
-import { AppError, invalid, newId, notFound, now, sha256, type Ctx, type Role, type Row } from "./base";
+import { AppError, invalid, newId, notFound, now, requireSystem, sha256, type Ctx, type Role, type Row } from "./base";
 
 export async function listMembers(ctx: Ctx, databaseId: string): Promise<Row> {
   const { DB } = ctx.env;
@@ -8,7 +8,7 @@ export async function listMembers(ctx: Ctx, databaseId: string): Promise<Row> {
     DB.prepare("SELECT id, role, created_at, expires_at FROM invites WHERE database_id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC").bind(databaseId, now()),
   ]);
   const members = m.results.map((x) => ({ ...x, me: x.id === ctx.user.id }) as Row);
-  return { members, ...(members.some((x) => x.me && x.role === "owner") ? { invites: i.results } : {}) };
+  return { members, ...((ctx.user.is_owner || members.some((x) => x.me && x.role === "owner")) ? { invites: i.results } : {}) };
 }
 export async function createInvite(ctx: Ctx, databaseId: string, role: string, days: number): Promise<Row> {
   const token = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -25,32 +25,37 @@ export async function revokeInvite(ctx: Ctx, databaseId: string, id: string): Pr
 /** 所有者は何人でもよいが、最後の1人は外すことも役割を下げることもできない。同時に行われても0人にならないよう、1つの文で確かめて変える */
 export async function setMember(ctx: Ctx, databaseId: string, userId: string, role: Role | null): Promise<Row> {
   const { DB } = ctx.env;
+  if (role === "owner") requireSystem(ctx);
   const at = "WHERE database_id = ?1 AND user_id = ?2";
+  // DB 管理者を変更できるのはシステム管理者だけ。更新時の役割で判定する。
+  const canChange = ctx.user.is_owner ? "1" : "role <> 'owner'";
   const keep = "(role <> 'owner' OR EXISTS (SELECT 1 FROM members o WHERE o.database_id = ?1 AND o.role = 'owner' AND o.user_id <> ?2))";
   const q = role === "owner" ? DB.prepare(`UPDATE members SET role = 'owner' ${at}`).bind(databaseId, userId)
-    : role ? DB.prepare(`UPDATE members SET role = ?3 ${at} AND ${keep}`).bind(databaseId, userId, role)
-    : DB.prepare(`DELETE FROM members ${at} AND ${keep}`).bind(databaseId, userId);
+    : role ? DB.prepare(`UPDATE members SET role = ?3 ${at} AND ${canChange} AND ${keep}`).bind(databaseId, userId, role)
+    : DB.prepare(`DELETE FROM members ${at} AND ${canChange} AND ${keep}`).bind(databaseId, userId);
   if (!(await q.run()).meta.changes) {
-    if (await DB.prepare(`SELECT 1 FROM members ${at}`).bind(databaseId, userId).first()) throw invalid("所有者が1人もいなくなるため、変えられません。先にほかの人を所有者にしてください");
+    const member = await DB.prepare(`SELECT role FROM members ${at}`).bind(databaseId, userId).first<{ role: Role }>();
+    if (member?.role === "owner") {
+      requireSystem(ctx);
+      throw invalid("DB 管理者が1人もいなくなるため、先にほかの参加者を DB 管理者にしてください");
+    }
     throw notFound("参加者");
   }
   return role ? { user_id: userId, role } : { removed: true };
 }
 
-/** 管理者（データベースを作れる人）を変えられるのは、最初の管理者だけ */
-const chief = (ctx: Ctx) => { if (!ctx.user.is_owner) throw new AppError("forbidden", "管理者を変えられるのは、最初の管理者だけです"); };
 const ACTIVE = "(u.can_create_database = 1 OR EXISTS (SELECT 1 FROM members m WHERE m.user_id = u.id))";
 /** 今使える人の一覧。参加先は件数だけを返し、自分が参加していないデータベースの名前は明かさない */
 export async function listUsers(ctx: Ctx): Promise<Row> {
-  chief(ctx);
+  requireSystem(ctx);
   const { results } = await ctx.env.DB.prepare(
     `SELECT u.id, u.name, u.created_at, u.can_create_database AS admin, u.is_owner AS first, (SELECT count(*) FROM members m JOIN databases d ON d.id = m.database_id WHERE m.user_id = u.id AND d.deleted_at IS NULL) AS databases
      FROM users u WHERE ${ACTIVE} ORDER BY u.is_owner DESC, u.can_create_database DESC, u.created_at`,
   ).all<Row>();
-  return { users: results.map((u) => ({ ...u, admin: !!u.admin, first: !!u.first })) };
+  return { users: results.map((u) => ({ ...u, admin: !!u.admin, first: !!u.first, role: u.first ? "system" : u.admin ? "database" : "none" })) };
 }
 export async function setAdmin(ctx: Ctx, userId: string, admin: boolean): Promise<Row> {
-  chief(ctx);
+  requireSystem(ctx);
   const r = await ctx.env.DB.prepare(`UPDATE users AS u SET can_create_database = ? WHERE u.id = ? AND u.is_owner = 0 AND ${ACTIVE}`).bind(admin ? 1 : 0, userId).run();
   if (!r.meta.changes) throw notFound("変更できる利用者");
   return { user_id: userId, admin };

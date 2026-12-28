@@ -77,12 +77,16 @@ export async function dbUrl(ctx: Ctx, id: string): Promise<string> {
   return `${ctx.env.APP_ORIGIN}${dbPath((await ctx.env.DB.prepare("SELECT id, slug FROM databases WHERE id = ?").bind(id).first<Row>()) ?? { id })}`;
 }
 
-export const ROLE_NAMES: Record<Role, string> = { owner: "所有者", editor: "編集者", viewer: "閲覧者" };
+export function requireSystem(ctx: Ctx): void {
+  if (!ctx.user.is_owner) throw new AppError("forbidden", "この操作にはシステム管理者（system）の権限が必要です");
+}
+
+export const ROLE_NAMES: Record<Role, string> = { owner: "DB 管理者", editor: "編集者", viewer: "閲覧者" };
 const RANK: Record<Role, number> = { viewer: 0, editor: 1, owner: 2 };
 
-/** 最初の管理者は、各データベースで最低でも編集者として扱う。 */
+/** システム管理者は参加先にかかわらず DB 管理者として扱う。 */
 export function effectiveRole(user: Ctx["user"], role: Role | null): Role | null {
-  return user.is_owner && role !== "owner" ? "editor" : role;
+  return user.is_owner ? "owner" : role;
 }
 
 /** 全操作の入口で、データベースの有効な役割を確認する。 */
@@ -94,7 +98,7 @@ export async function requireRole(ctx: Ctx, databaseId: string, need: Role, opts
   )
     .bind(ctx.user.id, databaseId)
     .first<{ role: Role | null; deleted_at: string | null }>();
-  if (!row || (row.deleted_at && (!opts.allowDeleted || !row.role))) throw notFound("データベース");
+  if (!row || (row.deleted_at && (!opts.allowDeleted || (!row.role && !ctx.user.is_owner)))) throw notFound("データベース");
   const role = effectiveRole(ctx.user, row.role);
   if (!role) throw notFound("データベース");
   if (RANK[role] < RANK[need]) throw new AppError("forbidden", `この操作には${ROLE_NAMES[need]}（${need}）の役割が必要です`);

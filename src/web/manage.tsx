@@ -157,7 +157,7 @@ export function ReviewPage() {
       <State s={s}>{!items.length && !s.data?.missing_required.length && <p className="empty">確認するものはありません。</p>}
         {Object.keys(REVIEW).map((k) => { const xs = items.filter((i) => i.kind === k); return xs.length > 0 && <section className="panel" key={k}><header><h2>{REVIEW[k]}<small>{xs.length}</small></h2><button onClick={() => done(xs.map((x) => x.id))}>すべて済みにする</button></header>
           <ul className="review">{xs.map((i) => <li key={i.id}>{i.record && link(i.record)}
-            {k === "maybe_duplicate" && (i.detail.candidates ?? []).map((c: Row) => <span key={c.id}> ↔ {link(c)} <button onClick={() => act("merge_records", { database_id: db.id, keep_id: c.id, drop_id: i.record.id }, { done: "統合しました", after: async () => { await s.reload(); await db.reload(); } })}>「{c.title}」に統合</button></span>)}
+            {db.schema.role === "owner" && k === "maybe_duplicate" && (i.detail.candidates ?? []).map((c: Row) => <span key={c.id}> ↔ {link(c)} <button onClick={() => act("merge_records", { database_id: db.id, keep_id: c.id, drop_id: i.record.id }, { done: "統合しました", after: async () => { await s.reload(); await db.reload(); } })}>「{c.title}」に統合</button></span>)}
             {k === "value_conflict" && <span>：{i.detail.label}{i.detail.candidate && ` の候補「${i.detail.candidate}」`}（{i.detail.source}）</span>}
             {k === "field_candidate" && <span>{(i.detail.items ?? []).map((x: Row) => `${tableOf(db.schema, x.owner)?.name ?? x.owner}の「${x.field}」${x.option !== undefined ? `に選択肢「${x.option}」` : ""}`).filter((x: string, j: number, a: string[]) => a.indexOf(x) === j).join("、")}（{i.detail.source}） <A href={`${db.base}/edit/schema`}>構造を変える</A></span>}
             {k === "unverified" && <small> {i.detail.source}：{i.detail.error}</small>}
@@ -191,7 +191,7 @@ export function TrashPage() {
     if (!confirm(`${xs.slice(0, 5).map((x: Row) => `「${x.name}」`).join("")}${xs.length > 5 ? `ほか${xs.length - 5}件` : ""}を完全に削除しますか？\n\n履歴、出典、参加者それぞれの記録、使われなくなった画像も消えます。テーブルを消すと、中のレコードもすべて消えます。元には戻せません。`)) return;
     if (await act("purge_items", { database_id: db.id, ids: xs.slice(0, 200).map((x: Row) => x.id) }, { done: "完全に削除しました", after: async () => { await s.reload(); await db.reload(); } })) setSel(new Set());
   };
-  return <div><div className="bar"><h1>ごみ箱</h1>{sel.size > 0 && <button className="danger" onClick={purge}>{sel.size}件を完全に削除</button>}</div>{owner && !!s.data?.items.length && <p className="hint">完全に削除しても、復旧用の控えには最大60日残ります。</p>}<State s={s}>{!s.data?.items.length && <p className="empty">ごみ箱は空です。</p>}<table className="grid"><tbody>{s.data?.items.map((x: Row) => <tr key={x.id}>{owner && <td><input type="checkbox" aria-label={`${x.name}を選ぶ`} checked={sel.has(x.id)} onChange={(e) => pick(x.id, e.target.checked)} /></td>}<th scope="row">{x.name}</th><td>{TYPE[x.type]}{x.parent && `（${x.parent}）`}{x.merged_into && "・統合済み"}</td><td>{when(x.deleted_at)}</td><td className="act"><button onClick={() => act("restore_items", { database_id: db.id, ids: [x.id] }, { done: `「${x.name}」を戻しました`, after: async () => { await s.reload(); await db.reload(); } })}>戻す</button></td></tr>)}</tbody></table></State></div>;
+  return <div><div className="bar"><h1>ごみ箱</h1>{sel.size > 0 && <button className="danger" onClick={purge}>{sel.size}件を完全に削除</button>}</div>{owner && !!s.data?.items.length && <p className="hint">完全に削除しても、復旧用の控えには最大60日残ります。</p>}<State s={s}>{!s.data?.items.length && <p className="empty">ごみ箱は空です。</p>}<table className="grid"><tbody>{s.data?.items.map((x: Row) => <tr key={x.id}>{owner && <td><input type="checkbox" aria-label={`${x.name}を選ぶ`} checked={sel.has(x.id)} onChange={(e) => pick(x.id, e.target.checked)} /></td>}<th scope="row">{x.name}</th><td>{TYPE[x.type]}{x.parent && `（${x.parent}）`}{x.merged_into && "・統合済み"}</td><td>{when(x.deleted_at)}</td><td className="act">{(owner || x.type === "record") && <button onClick={() => act("restore_items", { database_id: db.id, ids: [x.id] }, { done: `「${x.name}」を戻しました`, after: async () => { await s.reload(); await db.reload(); } })}>戻す</button>}</td></tr>)}</tbody></table></State></div>;
 }
 
 export function SettingsPage() {
@@ -202,18 +202,18 @@ export function SettingsPage() {
   const owner = db.schema.role === "owner";
   return (
     <div><h1>設定</h1>
-      <form className="panel" onSubmit={(e) => (e.preventDefault(), void act("update_database", { database_id: db.id, name: d.name, description: d.description, ...(owner ? { slug: d.slug.trim() || null } : {}) }, { done: "設定を保存しました", after: db.reload }))}>
+      {owner && <form className="panel" onSubmit={(e) => (e.preventDefault(), void act("update_database", { database_id: db.id, name: d.name, description: d.description, ...(owner ? { slug: d.slug.trim() || null } : {}) }, { done: "設定を保存しました", after: db.reload }))}>
         <Text label="名前" required v={d.name} set={(name) => set({ ...d, name })} /><Text label="説明" v={d.description} set={(description) => set({ ...d, description })} />
         {owner && <><Text label="URLの名前（半角の英小文字、数字、ハイフン。例：lisa）" v={d.slug} set={(slug) => set({ ...d, slug })} /><p className="hint">{location.origin}/{d.slug.trim().toLowerCase() || db.id}　変えると、前の名前のURLでは開けなくなります。IDのURLはずっと使えます。</p></>}
         <p className="hint">色、書体、アイコンは「<A href={`${db.base}/edit/design`}>見せ方</A>」で変えます。</p>
-        <footer><button className="primary" disabled={busy}>保存</button></footer></form>
+        <footer><button className="primary" disabled={busy}>保存</button></footer></form>}
       <Members />
       <section className="panel"><h2>書き出し</h2><p>定義、データ、出典、画像、自分の記録をまとめたZIPです。ホームの「書き出しから作る」で読み込めます。ほかの参加者の記録は入りません。</p><a className="btn" href={`/api/export/${db.id}`}>ZIPをダウンロード</a></section>
-      {db.schema.role === "owner" && <section className="panel"><h2>削除</h2><p>データベース全体をごみ箱に入れます。ホームから戻せます。</p><button className="danger" onClick={async () => { const n = prompt(`確認のため「${database.name}」と入力してください`); if (n && (await act("delete_database", { database_id: db.id, confirm_name: n }, { done: "ごみ箱に入れました" }))) navigate("/"); }}>データベースを削除</button></section>}</div>
+      {db.schema.system && <section className="panel"><h2>削除</h2><p>データベース全体をごみ箱に入れます。ホームから戻せます。</p><button className="danger" onClick={async () => { const n = prompt(`確認のため「${database.name}」と入力してください`); if (n && (await act("delete_database", { database_id: db.id, confirm_name: n }, { done: "ごみ箱に入れました" }))) navigate("/"); }}>データベースを削除</button></section>}</div>
   );
 }
 
-const ROLES: Record<string, string> = { owner: "所有者", editor: "編集者", viewer: "閲覧者" };
+const ROLES: Record<string, string> = { owner: "DB 管理者 (admin)", editor: "編集者 (editor)", viewer: "閲覧者 (member)" };
 export function Members() {
   const db = useDb();
   const { act, busy } = useAct();
@@ -225,16 +225,15 @@ export function Members() {
   const run = (name: string, input: Row, done: string, after: () => unknown = s.reload) => act(name, { database_id: db.id, ...input }, { done, after });
   const owners = s.data?.members.filter((m: Row) => m.role === "owner").length;
   const setRole = (m: Row, role: string) => {
-    if (role === "owner" && !confirm(`${m.name}さんを所有者にしますか？\n\n招待、役割の変更（自分を外すことも含む）、データベースの削除ができるようになります。`)) return;
-    if (m.me && !confirm(`自分の役割を「${ROLES[role]}」に下げますか？\n\n招待や削除はできなくなり、元に戻すにはほかの所有者に頼む必要があります。`)) return;
+    if (!confirm(`${m.name}さんの役割を「${ROLES[role]}」に変更しますか？`)) return;
     void run("update_member", { user_id: m.id, role }, "役割を変えました", async () => { await s.reload(); if (m.me) await db.reload(); });
   };
   return (
     <section className="panel"><h2>参加者</h2><State s={s}>
-      <p className="hint">所有者：編集に加えて、招待、役割の変更、削除ができます。何人でも置けます。編集者：データや構造を変えられます。閲覧者：見ることと、自分の記録だけができます。</p>
-      <table className="grid"><tbody>{s.data?.members.map((m: Row) => { const last = m.role === "owner" && owners === 1; return <tr key={m.id}><th scope="row">{m.name}{m.me && "（自分）"}</th><td>{owner && !last ? <select aria-label={`${m.name}の役割`} value={m.role} onChange={(e) => setRole(m, e.target.value)}>{Object.entries(ROLES).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select> : ROLES[m.role]}</td>
-        <td className="act">{owner && !m.me && <button className="danger" onClick={() => confirm(`${m.name}さんを参加者から外しますか？`) && run("remove_member", { user_id: m.id }, "参加者から外しました")}>外す</button>}{m.me && !last && <button className="danger" onClick={async () => { if (confirm("このデータベースへの参加をやめますか？もう一度見るには、新しい招待が必要です。") && (await run("leave_database", {}, "参加をやめました", () => undefined))) navigate("/"); }}>参加をやめる</button>}</td></tr>; })}</tbody></table>
-      {owner && <><h3>招待</h3><p>1回だけ使えるリンクを作り、招待したい人に送ります。Wagaya Auth でログインすると参加できます。所有者にしたい人は、参加したあとに上の一覧で役割を変えます。</p>
+      <p className="hint">DB 管理者は構造を編集し、編集者・閲覧者を管理できます。編集者はデータを追加・編集でき、閲覧者はデータを閲覧できます。DB 管理者の任命はシステム管理者が行います。</p>
+      <table className="grid"><tbody>{s.data?.members.map((m: Row) => { const last = m.role === "owner" && owners === 1; const canChange = owner && !last && (db.schema.system || m.role !== "owner"); return <tr key={m.id}><th scope="row">{m.name}{m.me && "（自分）"}</th><td>{canChange ? <select aria-label={`${m.name}の役割`} value={m.role} onChange={(e) => setRole(m, e.target.value)}>{Object.entries(ROLES).filter(([key]) => db.schema.system || key !== "owner").map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select> : ROLES[m.role]}</td>
+        <td className="act">{canChange && !m.me && <button className="danger" onClick={() => confirm(`${m.name}さんを参加者から外しますか？`) && run("remove_member", { user_id: m.id }, "参加者から外しました")}>外す</button>}{m.me && !last && (db.schema.system || m.role !== "owner") && <button className="danger" onClick={async () => { if (confirm("このデータベースへの参加をやめますか？もう一度見るには、新しい招待が必要です。") && (await run("leave_database", {}, "参加をやめました", () => undefined))) navigate("/"); }}>参加をやめる</button>}</td></tr>; })}</tbody></table>
+      {owner && <><h3>招待</h3><p>1回だけ使えるリンクを作り、招待したい人に送ります。Wagaya Auth でログインすると参加できます。</p>
         <form className="row" onSubmit={async (e) => { e.preventDefault(); const r = await run("create_invite", d, "招待リンクを作りました"); if (r) setUrl(r.url); }}><label>役割 <select value={d.role} onChange={(e) => set({ ...d, role: e.target.value })}><option value="viewer">閲覧者</option><option value="editor">編集者</option></select></label><label>期限 <select value={d.days} onChange={(e) => set({ ...d, days: Number(e.target.value) })}><option value={1}>1日</option><option value={7}>7日</option><option value={30}>30日</option></select></label><button className="primary" disabled={busy}>招待リンクを作る</button></form>
         {url && <div className="copy"><code>{url}</code> <button onClick={() => navigator.clipboard.writeText(url).then(() => toast({ text: "コピーしました" }))}>コピー</button><p className="hint">このリンクは今だけ表示します。リンクを知った人は誰でも参加できるので、本人だけに送ってください。</p></div>}
         {s.data?.invites?.length > 0 && <table className="grid"><tbody>{s.data!.invites.map((i: Row) => <tr key={i.id}><th scope="row">{ROLES[i.role]}</th><td>{when(i.expires_at)}まで</td><td className="act"><button onClick={() => { setUrl(""); void run("revoke_invite", { invite_id: i.id }, "招待を取り消しました"); }}>取り消す</button></td></tr>)}</tbody></table>}</>}

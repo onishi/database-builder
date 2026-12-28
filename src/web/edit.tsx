@@ -18,7 +18,7 @@ export function EditTable({ tableKey, newTitle }: { tableKey?: string; newTitle:
   const toast = useToast();
   useEffect(() => { const h = setTimeout(() => setDq(q), 250); return () => clearTimeout(h); }, [q]);
   useEffect(() => { setSel(new Set()); setQ(""); setDq(""); setMode(""); }, [t?.id]);
-  if (!t) return <p className="empty">まだテーブルがありません。<A href={`${db.base}/edit/schema`}>構造を作る</A></p>;
+  if (!t) return <p className="empty">まだテーブルがありません。{db.schema.role === "owner" && <A href={`${db.base}/edit/schema`}>構造を作る</A>}</p>;
   if (newTitle !== null) return (
     <div><h1>「{newTitle}」を作る</h1><p>どのテーブルに入れますか？</p>
       <div className="shelf">{db.schema.tables.filter((x: Row) => !x.title_template).map((x: Row) => <A key={x.id} href={`${db.base}/edit/new/${encodeURIComponent(x.key)}?title=${encodeURIComponent(newTitle)}`}><strong>{x.name}</strong></A>)}</div></div>
@@ -31,7 +31,7 @@ export function EditTable({ tableKey, newTitle }: { tableKey?: string; newTitle:
       <div className="bar"><h1>{t.name}</h1>
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="絞り込む" aria-label="絞り込む" />
         {sel.size > 0 && <button onClick={() => setMode("set")}>{sel.size}件をまとめて変える</button>}
-        {sel.size > 0 && <button className="danger" onClick={async () => { if (await act("delete_records", { database_id: db.id, ids: [...sel] }, { done: `${sel.size}件をごみ箱に入れました`, after: db.reload })) setSel(new Set()); }}>{sel.size}件を削除</button>}
+        {db.schema.role === "owner" && sel.size > 0 && <button className="danger" onClick={async () => { if (await act("delete_records", { database_id: db.id, ids: [...sel] }, { done: `${sel.size}件をごみ箱に入れました`, after: db.reload })) setSel(new Set()); }}>{sel.size}件を削除</button>}
         <A className="btn primary" href={`${db.base}/edit/new/${encodeURIComponent(t.key)}`}>追加</A></div>
       <p className="acts"><button onClick={() => setMode("grid")}>表で編集</button><button onClick={() => setMode("csv")}>CSVを取り込む</button><button onClick={() => downloadCsv(db.id, t).catch((e) => toast({ text: e.message, error: true }))}>CSVで書き出す</button></p>
       {mode === "csv" && <CsvDialog t={t} onClose={() => setMode("")} />}
@@ -224,7 +224,7 @@ function RecordForm({ r, table: t, initialTitle, reload }: { r?: Row; table?: Ro
         {r && <A className="btn" href={`${db.base}/r/${r.id}`}>見る</A>}
         {r && <A className="btn" href={`${db.base}/edit/history?target=${r.id}`}>履歴</A>}
         {r && <button type="button" disabled={dirty} title={dirty ? "先に保存してください" : undefined} onClick={() => setCiting(true)}>出典を付ける</button>}
-        {r && <button type="button" className="danger" onClick={async () => { if (await act("delete_records", { database_id: db.id, ids: [r.id] }, { done: "ごみ箱に入れました", after: db.reload })) (clearUnsaved(), navigate(`${db.base}/edit/t/${encodeURIComponent(t.key)}`)); }}>削除</button>}
+        {r && db.schema.role === "owner" && <button type="button" className="danger" onClick={async () => { if (await act("delete_records", { database_id: db.id, ids: [r.id] }, { done: "ごみ箱に入れました", after: db.reload })) (clearUnsaved(), navigate(`${db.base}/edit/t/${encodeURIComponent(t.key)}`)); }}>削除</button>}
         <button className="primary" disabled={busy || (!!r && !dirty)}>{busy ? "保存中…" : "保存"}</button></div>
       {t.title_template ? fieldRow("名前", <p className="auto">{r?.title ?? "つながりから自動で付きます"}</p>) : fieldRow("名前", <input id="title" required value={d.title} onChange={(e) => set({ title: e.target.value })} autoFocus={!r} />, { id: "title", by: r?.origins.title })}
       {fieldRow("短い説明", <input id="summary" value={d.summary} maxLength={500} onChange={(e) => set({ summary: e.target.value })} />, { id: "summary", by: r?.origins.summary })}

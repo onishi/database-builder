@@ -57,10 +57,10 @@ it("所有者だけが変えられ、取り消しでも編集者には戻せな�
   await make();
   const ed = await makeCtx();
   await env.DB.prepare("INSERT INTO members (database_id, user_id, role) VALUES (?,?,'editor')").bind(db, ed.user.id).run();
-  await expect(run(asAi(ed), "update_guide", { database_id: db, guide: "乗っ取り" })).rejects.toThrow("所有者");
+  await expect(run(asAi(ed), "update_guide", { database_id: db, guide: "乗っ取り" })).rejects.toThrow("DB 管理者");
   const w = await run(ai, "update_guide", { database_id: db, guide: "新しい決まり" });
   expect((await todo()).goals).toHaveLength(1);
-  await expect(run(ed, "revert_changes", { database_id: db, change_set_id: w.change_set_id })).rejects.toThrow("所有者");
+  await expect(run(ed, "revert_changes", { database_id: db, change_set_id: w.change_set_id })).rejects.toThrow("DB 管理者");
   await run(ai, "revert_changes", { database_id: db, change_set_id: w.change_set_id });
   expect((await todo()).guide).toBe("要約は80〜150字");
 });
@@ -104,13 +104,13 @@ it("ルーチンの手順は頼まれたときだけ渡し、実行の記録を�
   await expect(save([{ id: "rtn_x", name: "A", steps: "x" }])).rejects.toThrow("ルーチン");
 });
 
-it("定義を変えると、ルールの見直しを促す。所有者でなければ、文章を示すよう伝える", async () => {
+it("DB 管理者が定義を変えると、ルールの見直しを促す", async () => {
   await make();
   const guest = asAi(await makeCtx());
   await env.DB.prepare("INSERT INTO members (database_id, user_id, role) VALUES (?,?,'editor')").bind(db, guest.user.id).run();
   const add = (x: Ctx, key: string, o: Row = {}) => run(x, "update_schema", { database_id: db, operations: [{ op: "add_field", table: "news", key, name: `項目${key}`, type: "text" }], ...o });
   expect((await add(ai, "a1")).next).toContain("update_guide");
-  expect((await add(guest, "a2")).next).toContain("所有者だけ");
+  await expect(add(guest, "a2")).rejects.toMatchObject({ code: "forbidden" });
   expect((await add(ai, "a3", { dry_run: true })).next).toBeUndefined();
   expect((await add(c, "a4")).next).toBeUndefined();
 });

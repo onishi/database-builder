@@ -29,7 +29,7 @@ it("使えない名前、重複、所有者以外の変更を断る", async () =
   for (const slug of ["", "a", "-ab", "ab-", "a b", "日本", "db_abc", "a/b", "x".repeat(41), "account", "api", "mcp"]) await expect(run(c, "update_database", { database_id: b, slug })).rejects.toMatchObject({ code: "invalid" });
   const ed = await join(a, "editor");
   await expect(run(ed, "update_database", { database_id: a, slug: "mine" })).rejects.toMatchObject({ code: "forbidden" });
-  await run(ed, "update_database", { database_id: a, slug: "first", name: "名前だけ変える" });
+  await expect(run(ed, "update_database", { database_id: a, name: "名前だけ変える" })).rejects.toMatchObject({ code: "forbidden" });
 });
 
 it("変更を取り消せる。元の名前がほかで使われていれば断り、編集者は取り消しでも変えられない", async () => {

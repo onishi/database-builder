@@ -23,7 +23,7 @@ function Home({ me }: { me: Row }) {
   const [up, setUp] = useState(false);
   useEffect(() => void (document.title = "database-builder"), []);
   return (
-    <main className="read"><div className="bar"><h1>データベース</h1>{me.user.is_owner && <A className="btn" href="/admins">管理者</A>}<A className="btn" href="/account">AIの接続</A></div>
+    <main className="read"><div className="bar"><h1>データベース</h1>{me.user.is_owner && <A className="btn" href="/admins">サービス権限</A>}<A className="btn" href="/account">AIの接続</A></div>
       <State s={s}>
         <nav className="shelf big">{s.data?.databases.map((d: Row) => <A key={d.id} href={`/${d.slug ?? d.id}`} style={{ ["--accent" as string]: d.theme.accent }}><strong>{d.theme.icon} {d.name}</strong><small>{d.description}</small><span>{d.record_count}件</span></A>)}</nav>
         {!s.data?.databases.length && !s.data?.can_create && <p className="empty">参加しているデータベースはありません。</p>}
@@ -55,10 +55,14 @@ function Account({ me }: { me: Row }) {
 function Admins() {
   const s = useLoad(() => op("list_users", {}), []);
   const { act, busy } = useAct();
-  const set = (u: Row, admin: boolean) => confirm(admin ? `${u.name}さんを管理者にしますか？\n\n新しいデータベースを作れるようになります。ほかの人のデータベースが見えるようにはなりません。` : `${u.name}さんを管理者から外しますか？\n\n新しいデータベースは作れなくなります。参加中のデータベースと、そこでの役割は変わりません。`) && void act("set_admin", { user_id: u.id, admin }, { done: admin ? "管理者にしました" : "管理者から外しました", after: s.reload });
+  const set = (u: Row, allow: boolean) => {
+    if (!confirm(allow ? `${u.name}さんにデータベースの作成を許可しますか？\n作成したデータベースでは DB 管理者になります。` : `${u.name}さんのデータベース作成許可を取り消しますか？\n参加中のデータベースでの役割はそのままです。`)) return;
+    void act("set_admin", { user_id: u.id, admin: allow }, { done: allow ? "作成を許可しました" : "作成許可を取り消しました", after: s.reload });
+  };
+  const roles: Record<string, string> = { system: "システム管理者", database: "DB 作成権限あり", none: "DB 作成権限なし" };
   return (
-    <main className="read"><h1>管理者</h1><p>管理者は、新しいデータベースを作れます。作った人が、そのデータベースの所有者になります。データベースごとの役割は、それぞれの「設定」の参加者で決めます。</p>
-      <State s={s}><table className="grid"><tbody>{s.data?.users.map((u: Row) => <tr key={u.id}><th scope="row">{u.name}{u.first && "（自分）"}</th><td>{u.admin ? "管理者" : "利用者"}</td><td>参加 {u.databases}件・{when(u.created_at)}から</td><td className="act">{!u.first && <button className={u.admin ? "danger" : undefined} disabled={busy} onClick={() => set(u, !u.admin)}>{u.admin ? "管理者から外す" : "管理者にする"}</button>}</td></tr>)}</tbody></table>
+    <main className="read"><h1>サービス権限</h1><p>データベースを作成した人は、そのデータベースの DB 管理者になります。既存のデータベースでの役割は、各データベースの「設定」で確認できます。</p>
+      <State s={s}><table className="grid"><thead><tr><th scope="col">利用者</th><th scope="col">権限</th><th scope="col">参加状況</th><th scope="col">操作</th></tr></thead><tbody>{s.data?.users.map((u: Row) => <tr key={u.id}><th scope="row">{u.name}{u.first && "（自分）"}</th><td>{roles[u.role]} <small>{u.role}</small></td><td>参加 {u.databases}件・{when(u.created_at)}から</td><td className="act">{u.role !== "system" && <button className={u.admin ? "danger" : undefined} disabled={busy} onClick={() => set(u, !u.admin)}>{u.admin ? "作成許可を取り消す" : "作成を許可"}</button>}</td></tr>)}</tbody></table>
         <p className="hint">ここには、一度でも招待から参加して、今も使える人が並びます。新しい人は、先にどれかのデータベースへ招待してください。</p></State></main>
   );
 }
@@ -83,6 +87,8 @@ function Database({ id, at, rest, url }: { id: string; at: string; rest: string[
   const [a, b] = rest;
   const edit = a === "edit";
   useEffect(() => { if (s.data && a !== "r") document.title = s.data.database.name; }, [s.data, a]);
+  const canManage = ctx?.schema.role === "owner";
+  const managementPages = ["schema", "design", "views"];
   const canEdit = !!ctx && ctx.schema.role !== "viewer";
   // 編集の部品は、手が空いたときに読んでおく
   useEffect(() => { if (canEdit) { const h = setTimeout(() => void editing().catch(() => {}), 2500); return () => clearTimeout(h); } }, [canEdit]);
@@ -106,6 +112,7 @@ function Database({ id, at, rest, url }: { id: string; at: string; rest: string[
   else if (a === "members") page = <main className="read"><Members /></main>;
   else if (!edit) page = <p className="empty">ページが見つかりません。</p>;
   else if (!canEdit) page = <p className="empty">閲覧者なので、編集はできません。</p>;
+  else if (!canManage && managementPages.includes(b ?? "")) page = <p className="empty">この画面は DB 管理者が使えます。</p>;
   else page = b === "r" ? <EditRecord key={rest[2]} id={rest[2]} /> : b === "new" ? <EditRecord key={`new${rest[2]}`} tableKey={rest[2]} initialTitle={q.get("title") ?? ""} /> : b === "schema" ? <SchemaPage /> : b === "design" ? <DesignPage key={rest[2]} tab={rest[2] ?? "theme"} /> : b === "views" ? <ViewsPage /> : b === "guide" ? <GuidePage /> : b === "history" ? <HistoryPage target={q.get("target")} source={q.get("source")} /> : b === "review" ? <ReviewPage /> : b === "sources" ? <SourcesPage /> : b === "trash" ? <TrashPage /> : b === "settings" ? <SettingsPage /> : <EditTable tableKey={b === "t" ? rest[2] : undefined} newTitle={q.get("new")} />;
   const other = edit ? (b === "r" ? `${base}/r/${rest[2]}` : b === "t" ? `${base}/t/${encodeURIComponent(rest[2])}` : base) : a === "r" ? `${base}/edit/r/${b}` : a === "t" ? `${base}/edit/t/${encodeURIComponent(b)}` : `${base}/edit`;
   return (
@@ -114,7 +121,7 @@ function Database({ id, at, rest, url }: { id: string; at: string; rest: string[
         <A className="find" href={`${base}/search`} aria-label="検索" title="検索（/ キーでも開く）"><svg viewBox="0 0 24 24" aria-hidden><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg><span>検索</span></A>{canEdit ? <span className="mode"><A href={edit ? other : url.pathname} aria-current={edit ? undefined : "page"}>見る</A><A href={edit ? url.pathname : other} aria-current={edit ? "page" : undefined}>編集</A></span> : <><A className="find wide-only" href={`${base}/notes`}>自分の記録</A><A className="find wide-only" href={`${base}/members`}>参加者</A></>}</header>
       {!edit && (ctx.schema.menu.length > 0 || !canEdit) && <Slide as="nav" className={ctx.schema.menu.length ? "menu" : "menu narrow-only"} aria-label="メニュー">{ctx.schema.menu.map((m: Row, i: number) => <A key={i} href={menuHref(base, m)} aria-current={(m.record ? a === "r" && b === m.record : a === "t" && b === m.table && (m.view ? q.get("v") === m.view : !ctx.schema.menu.some((x: Row) => x.view && x.view === q.get("v")))) ? "page" : undefined}>{m.label}</A>)}{!canEdit && <><A className="narrow-only" href={`${base}/notes`} aria-current={a === "notes" ? "page" : undefined}>自分の記録</A><A className="narrow-only" href={`${base}/members`} aria-current={a === "members" ? "page" : undefined}>参加者</A></>}</Slide>}
       {edit && canEdit ? <div className="editor"><Slide as="nav" className="side" aria-label="編集メニュー">{ctx.schema.tables.map((t: Row) => <A key={t.id} href={`${base}/edit/t/${encodeURIComponent(t.key)}`} aria-current={(b === "t" || b === "new") && rest[2] === t.key ? "page" : undefined}>{t.name}<small>{t.record_count}</small></A>)}<hr />
-        {[["schema", "構造"], ["design", "見せ方"], ["views", "一覧の形"], ["guide", "運用"], ["review", "要確認"], ["sources", "出典"], ["history", "履歴"], ["trash", "ごみ箱"], ["settings", "設定"]].map(([k, n]) => <A key={k} href={`${base}/edit/${k}`} aria-current={b === k ? "page" : undefined}>{n}</A>)}</Slide><main>{page}</main></div> : page}
+        {[["schema", "構造"], ["design", "見せ方"], ["views", "一覧の形"], ["guide", "運用"], ["review", "要確認"], ["sources", "出典"], ["history", "履歴"], ["trash", "ごみ箱"], ["settings", "設定"]].filter(([k]) => canManage || !managementPages.includes(k)).map(([k, n]) => <A key={k} href={`${base}/edit/${k}`} aria-current={b === k ? "page" : undefined}>{n}</A>)}</Slide><main>{page}</main></div> : page}
     </Suspense></DbCtx.Provider>
   );
 }

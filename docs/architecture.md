@@ -69,8 +69,9 @@ flowchart LR
 | 表示 | `load_page`、`render_markdown` |
 | 表の一括編集とCSV | `read_table`、`write_table` |
 | 参加者と招待 | `list_members`、`create_invite`、`revoke_invite`、`update_member`、`remove_member`、`leave_database` |
-| 管理者（最初の管理者だけ） | `list_users`、`set_admin` |
-| 完全削除（所有者だけ） | `purge_items`、`purge_database` |
+| サービス権限（システム管理者だけ） | `list_users`、`set_admin` |
+| 項目の完全削除（DB 管理者） | `purge_items` |
+| DB の完全削除（システム管理者） | `purge_database` |
 
 ### 1回の呼び出しの上限
 

@@ -52,6 +52,7 @@ describe("トップの控え", () => {
     for (const x of [other, asAi(other)]) await expect(run(x, x.via === "web" ? "load_page" : "preview_page", { database_id: db, page: "top" })).rejects.toMatchObject({ code: "not_found" });
     await run(c, "remove_member", { database_id: db, user_id: guest.user.id });
     await expect(top(guest, db)).rejects.toMatchObject({ code: "not_found" });
+    c.user.is_owner = true;
     await run(c, "delete_database", { database_id: db, confirm_name: "MCU辞典" });
     await expect(top(c, db)).rejects.toMatchObject({ code: "not_found" });
   });
@@ -81,6 +82,7 @@ describe("トップの控え", () => {
     expect(await kept(db)).toBeNull();
     await top(c, db);
     await settled(db);
+    c.user.is_owner = true;
     await run(c, "delete_database", { database_id: db, confirm_name: "MCU辞典" });
     await run(c, "purge_database", { database_id: db, confirm_name: "MCU辞典" });
     expect(await kept(db)).toBeNull();

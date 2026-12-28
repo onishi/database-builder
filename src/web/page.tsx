@@ -289,7 +289,7 @@ export function TopPage({ m }: { m: Row }) {
         {database.description && <p>{database.description}</p>}
         <Finder targets={[{ kind: "all", label: "すべて" }, ...(find?.targets ?? [])]} />
       </header>
-      {db.schema.tables.length === 0 && <p className="empty">まだテーブルがありません。<A href={`${db.base}/edit/schema`}>最初のテーブルを作る</A></p>}
+      {db.schema.tables.length === 0 && <p className="empty">まだテーブルがありません。{db.schema.role === "owner" && <A href={`${db.base}/edit/schema`}>最初のテーブルを作る</A>}</p>}
       {besides(find ? m.blocks.slice(1) : m.blocks).map((xs, i) => xs.length > 1 ? <div key={i} className="abreast">{xs.map((x, j) => <TopBlock key={j} x={x} />)}</div> : <TopBlock key={i} x={xs[0]} />)}
     </main>
   );

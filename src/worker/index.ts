@@ -76,7 +76,7 @@ function joined(head: ReadableStream<Uint8Array>, tail: Promise<string>): Readab
 }
 
 const meOf = async (env: WorkerEnv, user: Ctx["user"]): Promise<Row> => {
-  const { results } = await env.DB.prepare("SELECT d.slug, d.id FROM databases d LEFT JOIN members m ON m.database_id = d.id AND m.user_id = ? WHERE d.slug IS NOT NULL AND (m.user_id IS NOT NULL OR (d.deleted_at IS NULL AND ? = 1))").bind(user.id, Number(!!user.is_owner)).all<{ slug: string; id: string }>();
+  const { results } = await env.DB.prepare("SELECT d.slug, d.id FROM databases d LEFT JOIN members m ON m.database_id = d.id AND m.user_id = ? WHERE d.slug IS NOT NULL AND (m.user_id IS NOT NULL OR ? = 1)").bind(user.id, Number(!!user.is_owner)).all<{ slug: string; id: string }>();
   return { user, mcp_url: `${env.APP_ORIGIN}/mcp`, origins: originsOf(env), slugs: Object.fromEntries(results.map((d) => [d.slug, d.id])) };
 };
 /** 最初の表示に要るもの。読めなかったものは入れず、画面が自分で読んでエラーを出す */
@@ -151,7 +151,7 @@ async function api(request: Request, env: WorkerEnv, url: URL): Promise<Response
     return new Response(await exportZip(ctx, m[1]), { headers: { "content-type": "application/zip", "content-disposition": `attachment; filename="database-${new Date().toISOString().slice(0, 10)}.zip"`, "cache-control": "no-store" } });
   }
   if (route === "POST /api/import") {
-    if (!user.can_create_database) throw new AppError("forbidden", "データベースを作れるのは管理者だけです");
+    if (!user.can_create_database) throw new AppError("forbidden", "データベースの作成権限が必要です");
     return json(await importData(ctx, new Uint8Array(await limited(request, 70_000_000))));
   }
   return json({ error: { code: "not_found", message: "見つかりません" } }, 404);

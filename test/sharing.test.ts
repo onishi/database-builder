@@ -75,10 +75,14 @@ describe("招待と役割", () => {
     const [v, e] = [await join(c, db, "viewer"), await join(c, db, "editor")];
     expect((await run(v, "load_page", { database_id: db, page: "record", record_id: w })).record.title).toBe("アイアンマン");
     await expect(write(v, db, { table: "works", title: "X" })).rejects.toThrow(/editor/);
-    await expect(run(v, "update_design", { database_id: db, theme: { accent: "#112233" } })).rejects.toThrow(/editor/);
+    await expect(run(v, "update_design", { database_id: db, theme: { accent: "#112233" } })).rejects.toThrow(/owner/);
     await write(e, db, { table: "works", title: "ハルク" });
+    const changed = await run(c, "update_design", { database_id: db, theme: { accent: "#112233" } });
+    await expect(run(asAi(e), "update_design", { database_id: db, theme: { accent: "#223344" } })).rejects.toThrow(/owner/);
+    await expect(run(e, "revert_changes", { database_id: db, change_set_id: changed.change_set_id })).rejects.toThrow(/owner/);
+    await expect(run(e, "delete_records", { database_id: db, ids: [w] })).rejects.toThrow(/owner/);
     for (const x of [v, e]) {
-      for (const [name, input] of Object.entries({ create_invite: { role: "editor" }, update_member: { user_id: x.user.id, role: "editor" }, remove_member: { user_id: c.user.id }, purge_items: { ids: [w] }, purge_database: { confirm_name: "MCU辞典" }, delete_database: { confirm_name: "MCU辞典" } })) await expect(run(x, name, { database_id: db, ...input }), name).rejects.toThrow(/owner/);
+      for (const [name, input] of Object.entries({ create_invite: { role: "editor" }, update_member: { user_id: x.user.id, role: "editor" }, remove_member: { user_id: c.user.id }, purge_items: { ids: [w] }, purge_database: { confirm_name: "MCU辞典" }, delete_database: { confirm_name: "MCU辞典" } })) await expect(run(x, name, { database_id: db, ...input }), name).rejects.toThrow(/owner|system/);
       expect((await run(x, "list_members", { database_id: db })).invites).toBeUndefined();
     }
     for (const o of ["list_members", "create_invite", "revoke_invite", "update_member", "remove_member", "leave_database", "purge_items", "purge_database"]) {
@@ -90,20 +94,18 @@ describe("招待と役割", () => {
     const db = await mcu(c);
     const e = await join(c, db, "viewer");
     const role = (x: Ctx, user_id: string, r: string) => run(x, "update_member", { database_id: db, user_id, role: r });
-    await expect(run(c, "leave_database", { database_id: db })).rejects.toThrow(/1人もいなくなる/);
-    await expect(role(c, c.user.id, "editor")).rejects.toThrow(/1人もいなくなる/);
-    await expect(role(c, "usr_nobody", "owner")).rejects.toThrow(/見つかりません/);
-    await role(c, e.user.id, "owner");
-    expect((await run(c, "list_members", { database_id: db })).members.map((x: Row) => x.role)).toEqual(["owner", "owner"]);
+    const system = await makeCtx();
+    system.user.is_owner = true;
+    await expect(run(c, "leave_database", { database_id: db })).rejects.toThrow(/system/);
+    await expect(role(c, e.user.id, "owner")).rejects.toThrow(/system/);
+    await expect(role(system, c.user.id, "editor")).rejects.toThrow(/1人もいなくなる/);
+    await expect(role(system, "usr_nobody", "owner")).rejects.toThrow(/見つかりません/);
+    await role(system, e.user.id, "owner");
+    expect((await run(system, "list_members", { database_id: db })).members.map((x: Row) => x.role)).toEqual(["owner", "owner"]);
     await run(e, "create_invite", { database_id: db, role: "viewer" });
-    // 2人が同時に自分を下げても、1人は残る
-    const two = await Promise.allSettled([role(c, c.user.id, "editor"), role(e, e.user.id, "editor")]);
+    await expect(run(e, "remove_member", { database_id: db, user_id: c.user.id })).rejects.toThrow(/system/);
+    const two = await Promise.allSettled([role(system, c.user.id, "editor"), role(system, e.user.id, "editor")]);
     expect(two.filter((x) => x.status === "fulfilled")).toHaveLength(1);
-    const [left, gone] = two[0].status === "rejected" ? [c, e] : [e, c];
-    await expect(run(gone, "create_invite", { database_id: db, role: "viewer" })).rejects.toThrow(/owner/);
-    await role(left, gone.user.id, "owner");
-    await run(gone, "remove_member", { database_id: db, user_id: left.user.id });
-    await expect(run(left, "get_schema", { database_id: db })).rejects.toThrow(/見つかりません/);
   });
   it("最初の管理者は全データベースを編集でき、通常の管理者を任命できる", async () => {
     const db = await mcu(c);
@@ -114,19 +116,23 @@ describe("招待と役割", () => {
     boss.user.is_owner = true;
     const asWho = async (): Promise<Ctx> => ({ ...c, user: (await admit(env, who))! });
     for (const x of [c, await asWho()]) {
-      await expect(run(x, "list_users")).rejects.toThrow(/最初の管理者/);
-      await expect(run(x, "set_admin", { user_id, admin: true })).rejects.toThrow(/最初の管理者/);
+      await expect(run(x, "list_users")).rejects.toThrow(/system/);
+      await expect(run(x, "set_admin", { user_id, admin: true })).rejects.toThrow(/system/);
     }
     await expect(run(asAi(boss), "set_admin", { user_id, admin: true })).rejects.toThrow(/画面だけ/);
-    await expect(run(await asWho(), "create_database", { name: "X" })).rejects.toThrow(/管理者だけ/);
+    await expect(run(await asWho(), "create_database", { name: "X" })).rejects.toThrow(/作成権限/);
     await run(boss, "set_admin", { user_id, admin: true });
     expect((await run(boss, "list_users")).users.find((u: Row) => u.id === user_id)).toMatchObject({ admin: true, first: false, databases: 1 });
     const a = await asWho();
     const { database_id } = await run(a, "create_database", { name: "A の" });
-    expect((await run(boss, "list_databases")).databases.find((d: Row) => d.id === database_id)).toMatchObject({ role: "editor" });
-    expect((await run(boss, "get_schema", { database_id })).role).toBe("editor");
+    expect((await run(boss, "list_databases")).databases.find((d: Row) => d.id === database_id)).toMatchObject({ role: "owner" });
+    expect((await run(boss, "get_schema", { database_id })).role).toBe("owner");
     await run(boss, "update_design", { database_id, theme: { accent: "#112233" } });
-    await expect(run(boss, "create_invite", { database_id, role: "editor" })).rejects.toThrow(/owner/);
+    await expect(run(boss, "create_invite", { database_id, role: "editor" })).resolves.toHaveProperty("invite");
+    await expect(run(a, "delete_database", { database_id, confirm_name: "A の" })).rejects.toThrow(/system/);
+    await run(boss, "delete_database", { database_id, confirm_name: "A の" });
+    expect((await run(boss, "list_databases")).deleted).toContainEqual({ id: database_id, name: "A の" });
+    await run(boss, "restore_database", { database_id });
     await expect(run(c, "get_schema", { database_id })).rejects.toThrow(/見つかりません/);
     await expect(run(a, "get_schema", { database_id: db })).resolves.toMatchObject({ role: "viewer" });
     // 参加先がなくなっても、管理者は入れる。外されて参加先もなければ入れず、一覧にも出ない
@@ -161,7 +167,9 @@ describe("個人の記録", () => {
   it("本人だけが読め、ほかの人の画面・一覧・書き出しに出ない", async () => {
     const db = await mcu(c);
     const w = (await write(c, db, { table: "works", title: "アイアンマン" })).records[0].id;
-    const v = await join(c, db, "viewer");
+    const viewer = await join(c, db, "viewer");
+    await expect(run(viewer, "write_my_note", { database_id: db, record_id: w, memo: "閲覧のみ" })).rejects.toThrow(/editor/);
+    const v = await join(c, db, "editor");
     await run(v, "write_my_note", { database_id: db, record_id: w, rating: 5, dates: ["2008-09-27", "2019"], memo: "ひみつの感想" });
     await run(c, "write_my_note", { database_id: db, record_id: w, memo: "所有者のメモ" });
     expect((await run(asAi(v), "get_my_notes", { database_id: db, record_id: w })).note).toMatchObject({ rating: 5, dates: ["2008-09-27", "2019"], memo: "ひみつの感想" });
@@ -243,10 +251,12 @@ describe("完全削除", () => {
     const [a, b] = [await mcu(c), await mcu(c)];
     await write(c, a, { table: "works", title: "オメガ" });
     await write(c, b, { table: "works", title: "残る" });
-    await expect(run(c, "purge_database", { database_id: a, confirm_name: "MCU辞典" })).rejects.toThrow(/先に/);
-    await run(c, "delete_database", { database_id: a, confirm_name: "MCU辞典" });
-    await expect(run(c, "purge_database", { database_id: a, confirm_name: "違う" })).rejects.toThrow(/一致/);
-    await run(c, "purge_database", { database_id: a, confirm_name: "MCU辞典" });
+    const system = await makeCtx();
+    system.user.is_owner = true;
+    await expect(run(system, "purge_database", { database_id: a, confirm_name: "MCU辞典" })).rejects.toThrow(/先に/);
+    await run(system, "delete_database", { database_id: a, confirm_name: "MCU辞典" });
+    await expect(run(system, "purge_database", { database_id: a, confirm_name: "違う" })).rejects.toThrow(/一致/);
+    await run(system, "purge_database", { database_id: a, confirm_name: "MCU辞典" });
     expect(await everything()).not.toContain(a);
     expect((await run(c, "search_records", { database_id: b })).total).toBe(1);
   });
