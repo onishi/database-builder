@@ -178,6 +178,20 @@ const SCOPE_TEXT: Record<Scope, [string, string]> = {
   schema: ["構造を変える", "データベース、テーブル、フィールドを追加・変更します"],
   destructive: ["削除する", "レコードや定義を削除します（ごみ箱から戻せます）"],
 };
+const consentScript = `
+  const statusLine = document.getElementById("consent-status");
+  const buttons = document.querySelectorAll("form button");
+  function setPending(message) {
+    statusLine.textContent = message;
+    for (const button of buttons) button.disabled = !!message;
+  }
+  document.addEventListener("submit", (event) => {
+    if (statusLine.textContent) return event.preventDefault();
+    setPending(event.target.elements.mode.value === "allow" ? "接続中…" : "拒否しています…");
+  });
+  window.addEventListener("pageshow", () => setPending(""));
+`;
+
 const failed = (m: string, headers?: Headers, status = 400) => page("接続できませんでした", `<p>${esc(m)}</p><p>AIクライアントから接続をやり直してください。</p>`, status, headers);
 const withHeaders = (res: Response, from: Headers) => (from.forEach((v, k) => k !== "location" && res.headers.append(k, v)), res);
 
@@ -197,7 +211,8 @@ export async function authorize(env: WorkerEnv, request: Request): Promise<Respo
     return withHeaders(
       page(`${SERVICE}への接続`, `<p><strong>${esc(d.clientName ?? req.clientId)}</strong>（${esc(d.redirectHost)}）が、${SERVICE}にあるあなたのデータベースへの接続を求めています。心当たりがなければ拒否してください。</p>
         <form method="post">${h}<input type="hidden" name="mode" value="allow">${boxes}<button>Wagaya Auth でログインして許可</button></form>
-        <form method="post">${h}<input type="hidden" name="mode" value="deny"><button class="sub">拒否</button></form>`),
+        <form method="post">${h}<input type="hidden" name="mode" value="deny"><button class="sub">拒否</button></form>
+        <p id="consent-status" role="status"></p>`, 200, undefined, consentScript),
       headers,
     );
   }
