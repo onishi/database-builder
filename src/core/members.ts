@@ -45,14 +45,21 @@ export async function setMember(ctx: Ctx, databaseId: string, userId: string, ro
 }
 
 const ACTIVE = "(u.can_create_database = 1 OR EXISTS (SELECT 1 FROM members m WHERE m.user_id = u.id))";
-/** 今使える人の一覧。参加先は件数だけを返し、自分が参加していないデータベースの名前は明かさない */
+/** 今使える人と、DB 管理者として登録されている参加先の一覧。 */
 export async function listUsers(ctx: Ctx): Promise<Row> {
   requireSystem(ctx);
   const { results } = await ctx.env.DB.prepare(
-    `SELECT u.id, u.name, u.created_at, u.can_create_database AS admin, u.is_owner AS first, (SELECT count(*) FROM members m JOIN databases d ON d.id = m.database_id WHERE m.user_id = u.id AND d.deleted_at IS NULL) AS databases
+    `SELECT u.id, u.name, u.created_at, u.can_create_database AS admin, u.is_owner AS first,
+       (SELECT count(*) FROM members m JOIN databases d ON d.id = m.database_id WHERE m.user_id = u.id AND d.deleted_at IS NULL) AS databases,
+       (SELECT json_group_array(json_object('id', d.id, 'slug', d.slug, 'name', d.name) ORDER BY d.name, d.id)
+        FROM members m JOIN databases d ON d.id = m.database_id
+        WHERE m.user_id = u.id AND m.role = 'owner' AND d.deleted_at IS NULL) AS owned_databases
      FROM users u WHERE ${ACTIVE} ORDER BY u.is_owner DESC, u.can_create_database DESC, u.created_at`,
   ).all<Row>();
-  return { users: results.map((u) => ({ ...u, admin: !!u.admin, first: !!u.first, role: u.first ? "system" : u.admin ? "database" : "none" })) };
+  return { users: results.map((u) => ({
+    ...u, admin: !!u.admin, first: !!u.first, role: u.first ? "system" : u.admin ? "database" : "none",
+    owned_databases: JSON.parse(u.owned_databases),
+  })) };
 }
 export async function setAdmin(ctx: Ctx, userId: string, admin: boolean): Promise<Row> {
   requireSystem(ctx);

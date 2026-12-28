@@ -62,7 +62,17 @@ function Admins() {
   const roles: Record<string, string> = { system: "システム管理者", database: "DB 作成権限あり", none: "DB 作成権限なし" };
   return (
     <main className="read"><h1>サービス権限</h1><p>データベースを作成した人は、そのデータベースの DB 管理者になります。既存のデータベースでの役割は、各データベースの「設定」で確認できます。</p>
-      <State s={s}><table className="grid"><thead><tr><th scope="col">利用者</th><th scope="col">権限</th><th scope="col">参加状況</th><th scope="col">操作</th></tr></thead><tbody>{s.data?.users.map((u: Row) => <tr key={u.id}><th scope="row">{u.name}{u.first && "（自分）"}</th><td>{roles[u.role]} <small>{u.role}</small></td><td>参加 {u.databases}件・{when(u.created_at)}から</td><td className="act">{u.role !== "system" && <button className={u.admin ? "danger" : undefined} disabled={busy} onClick={() => set(u, !u.admin)}>{u.admin ? "作成許可を取り消す" : "作成を許可"}</button>}</td></tr>)}</tbody></table>
+      <State s={s}>
+        <div className="scroll"><table className="grid">
+          <thead><tr><th scope="col">利用者</th><th scope="col">権限</th><th scope="col">参加状況</th><th scope="col">DB 管理者として参加</th><th scope="col">操作</th></tr></thead>
+          <tbody>{s.data?.users.map((u: Row) => <tr key={u.id}>
+            <th scope="row">{u.name}{u.first && "（自分）"}</th>
+            <td>{roles[u.role]} <small>{u.role}</small></td>
+            <td>参加 {u.databases}件・{when(u.created_at)}から</td>
+            <td>{u.owned_databases.length ? u.owned_databases.map((d: Row) => <div key={d.id}><A href={`/${d.slug ?? d.id}/edit/settings`}>{d.name}</A></div>) : "なし"}</td>
+            <td className="act">{u.role !== "system" && <button className={u.admin ? "danger" : undefined} disabled={busy} onClick={() => set(u, !u.admin)}>{u.admin ? "作成許可を取り消す" : "作成を許可"}</button>}</td>
+          </tr>)}</tbody>
+        </table></div>
         <p className="hint">ここには、一度でも招待から参加して、今も使える人が並びます。新しい人は、先にどれかのデータベースへ招待してください。</p></State></main>
   );
 }
