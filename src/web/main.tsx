@@ -56,7 +56,6 @@ function Admins() {
   const s = useLoad(() => op("list_users", {}), []);
   const { act, busy } = useAct();
   const set = (u: Row, allow: boolean) => {
-    if (!confirm(allow ? `${u.name}さんにデータベースの作成を許可しますか？\n作成したデータベースでは DB 管理者になります。` : `${u.name}さんのデータベース作成許可を取り消しますか？\n参加中のデータベースでの役割はそのままです。`)) return;
     void act("set_admin", { user_id: u.id, admin: allow }, { done: allow ? "作成を許可しました" : "作成許可を取り消しました", after: s.reload });
   };
   const roles: Record<string, string> = { system: "システム管理者", database: "DB 作成権限あり", none: "DB 作成権限なし" };
