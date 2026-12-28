@@ -73,8 +73,13 @@ function Admins() {
             return <tr key={u.id}>
               <th scope="row">{u.name}{u.first && "（自分）"}</th>
               <td>
-                <div>{roles[u.role]} <small>{u.role}</small></div>
-                {u.role !== "system" && <button className={u.admin ? "danger" : undefined} disabled={busy} onClick={() => set(u, !u.admin)}>{u.admin ? "作成許可を取り消す" : "作成を許可"}</button>}
+                <div role="radiogroup" aria-label={`${u.name}さんのサービス権限`}>
+                  {Object.entries(roles).map(([role, label]) => <div key={role}>
+                    <label><input type="radio" name={`service-role-${u.id}`} value={role}
+                      checked={u.role === role} disabled={busy || u.role === "system" || role === "system"}
+                      onChange={() => set(u, role === "database")} /> {label}</label>
+                  </div>)}
+                </div>
               </td>
               <td>参加 {u.databases}件・{when(u.created_at)}から</td>
               <td>{shown.length ? shown.map(dbLink) : "なし"}
