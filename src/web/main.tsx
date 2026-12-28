@@ -64,7 +64,12 @@ function Admins() {
     <main className="read"><h1>サービス権限</h1><p>データベースを作成した人は、そのデータベースの DB 管理者になります。既存のデータベースでの役割は、各データベースの「設定」で確認できます。</p>
       <State s={s}>
         <div className="scroll"><table className="grid">
-          <thead><tr><th scope="col">利用者</th><th scope="col">権限</th><th scope="col">参加状況</th><th scope="col">DB 管理者として参加</th></tr></thead>
+          <thead><tr>
+            <th scope="col">利用者</th>
+            {Object.entries(roles).map(([role, label]) => <th key={role} scope="col" className="service-role">{label}</th>)}
+            <th scope="col">参加状況</th>
+            <th scope="col">DB 管理者として参加</th>
+          </tr></thead>
           <tbody>{s.data?.users.map((u: Row) => {
             const databases: Row[] = u.owned_databases;
             const shown = databases.slice(0, 3);
@@ -72,15 +77,11 @@ function Admins() {
             const dbLink = (d: Row) => <div key={d.id}><A href={`/${d.slug ?? d.id}/edit/settings`}>{d.name}</A></div>;
             return <tr key={u.id}>
               <th scope="row">{u.name}{u.first && "（自分）"}</th>
-              <td>
-                <div role="radiogroup" aria-label={`${u.name}さんのサービス権限`}>
-                  {Object.entries(roles).map(([role, label]) => <div key={role}>
-                    <label><input type="radio" name={`service-role-${u.id}`} value={role}
-                      checked={u.role === role} disabled={busy || u.role === "system" || role === "system"}
-                      onChange={() => set(u, role === "database")} /> {label}</label>
-                  </div>)}
-                </div>
-              </td>
+              {Object.entries(roles).map(([role, label]) => <td key={role} className="service-role">
+                <input type="radio" name={`service-role-${u.id}`} value={role} aria-label={`${u.name}さんの権限 ${label}`}
+                  checked={u.role === role} disabled={busy || u.role === "system" || role === "system"}
+                  onChange={() => set(u, role === "database")} />
+              </td>)}
               <td>参加 {u.databases}件・{when(u.created_at)}から</td>
               <td>{shown.length ? shown.map(dbLink) : "なし"}
                 {remaining.length > 0 && <details><summary>ほか {remaining.length} 件</summary>{remaining.map(dbLink)}</details>}
