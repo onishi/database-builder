@@ -42,19 +42,6 @@ export function buildServer(ctx: Ctx): McpServer {
   return server;
 }
 
-// 診断では探索の結果だけを集計し、入力、認証情報、ツールの内容は記録しない。
-async function logDiscovery(method: string, response: Response): Promise<void> {
-  const entry = { method, status: response.status, errorCode: null as number | null, toolCount: null as number | null };
-  try {
-    const payload = await response.json<{ error?: { code?: unknown }; result?: { tools?: unknown } }>();
-    if (typeof payload.error?.code === "number") entry.errorCode = payload.error.code;
-    if (Array.isArray(payload.result?.tools)) entry.toolCount = payload.result.tools.length;
-  } catch {
-    // JSON-RPC の本文がない応答でも HTTP ステータスは記録する。
-  }
-  console.info("MCP discovery", entry);
-}
-
 export const mcpHandler = {
   async fetch(request: Request, env: WorkerEnv, ectx: ExecutionContext): Promise<Response> {
     const { props, auth } = ectx as ExecutionContext & { props?: McpProps; auth?: OAuthResourceAuth };
@@ -72,15 +59,6 @@ export const mcpHandler = {
     const granted = new Set(conn.scopes.split(" "));
     const ctx: Ctx = { env, user, actor: "ai", via: "mcp", connectionId: props.connectionId, scopes: new Set(auth.scope.filter((s) => granted.has(s)) as Scope[]) };
     const host = new URL(env.APP_ORIGIN).hostname;
-    const response = await createMcpHandler(() => buildServer(ctx), { allowedHostnames: [host], allowedOriginHostnames: [host] })(request, env, ectx);
-    const method = request.headers.get("mcp-method");
-    if (method === "server/discover" || method === "tools/list") {
-      if (response.headers.get("content-type")?.startsWith("application/json")) {
-        ectx.waitUntil(logDiscovery(method, response.clone()));
-      } else {
-        console.info("MCP discovery", { method, status: response.status, errorCode: null, toolCount: null });
-      }
-    }
-    return response;
+    return createMcpHandler(() => buildServer(ctx), { allowedHostnames: [host], allowedOriginHostnames: [host] })(request, env, ectx);
   },
 };

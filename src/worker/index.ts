@@ -4,6 +4,7 @@ import { OPS, saveImage } from "../core/ops";
 import { exportData, exportZip, importData } from "../core/portable";
 import { authorize, currentUser, invite, login, loginCallback, logout, oauthCallback, SCOPES, type McpProps, type WorkerEnv } from "./auth";
 import { mcpHandler } from "./mcp";
+import { isMcpNavigation, mcpPage } from "./mcp-page";
 import { SERVICE } from "./pages";
 import { MEDIA_ORIGINS } from "../shared/media";
 import { dbRoute, pageInput, splitPath } from "../shared/route";
@@ -206,6 +207,7 @@ export default {
     // http で開かれたら https へ移す。Cookieが https だけのものなので、そのままではログインできない
     const url = new URL(request.url), own = new URL(env.APP_ORIGIN);
     if (url.protocol === "http:" && own.protocol === "https:" && url.host === own.host) return Promise.resolve(new Response(null, { status: 308, headers: { location: `${own.origin}${url.pathname}${url.search}` } }));
+    if (url.origin === own.origin && url.pathname === "/mcp" && isMcpNavigation(request)) return Promise.resolve(mcpPage(env.APP_ORIGIN));
     return oauth(env).fetch(request, env, ctx);
   },
   scheduled: (_e: ScheduledController, env: WorkerEnv, ctx: ExecutionContext) => ctx.waitUntil(nightly(env)),
