@@ -21,14 +21,12 @@ it("discovery with all independently selected OAuth grants", async () => {
   const body = await response.text();
   let json: any; try {json=JSON.parse(body)} catch {json=JSON.parse(body.split("\n").find(s=>s.startsWith("data: "))!.slice(6));}
   const tools = json.result?.tools;
-  console.log("PROBE", JSON.stringify({scopes,status:response.status,bytes:new TextEncoder().encode(body).length,count:tools?.length,error:json.error,largest:tools?.map((t:any)=>[t.name,JSON.stringify(t).length]).sort((a:any,b:any)=>b[1]-a[1]).slice(0,5)}));
   expect(response.status).toBe(200);
   expect(tools?.length).toBe([...OPS.values()].filter(o=>!o.webOnly&&scopes.includes(o.scope)).length);
   expect(tools.every((t: any)=>t.inputSchema.type==="object"&&t.annotations&&typeof t.annotations.readOnlyHint==="boolean")).toBe(true);
   for(const method of ["server/discover","tools/list"]) {
     const modern = await handler(req(method, { _meta: {"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"probe","version":"1.0"},"io.modelcontextprotocol/clientCapabilities":{}} }, "2026-07-28"),{},execution);
     const raw = await modern.text(); let val:any; try{val=JSON.parse(raw)}catch{val=JSON.parse(raw.split("\n").find(s=>s.startsWith("data: "))!.slice(6));}
-    console.log("MODERN", JSON.stringify({scopes,method,status:modern.status,bytes:new TextEncoder().encode(raw).length,count:val.result?.tools?.length,error:val.error ?? null,versions:val.result?.supportedVersions}));
     expect(modern.status).toBe(200); expect(val.error).toBeUndefined();
     if(method==="tools/list") expect(val.result.tools.length).toBe(tools.length);
   }

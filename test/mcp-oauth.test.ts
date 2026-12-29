@@ -36,12 +36,10 @@ it("local test OAuth grant, token, and discovery",async()=>{
   const code=new URL(approved.headers.get("location")!).searchParams.get("code");expect(code).toBeTruthy();
   const token=await req("/token",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"}, body:new URLSearchParams({grant_type:"authorization_code",client_id:client.client_id,code:code!,redirect_uri:redirect,code_verifier:v,resource}).toString()});
   const result=await token.json<any>();
-  console.log("OAUTH",JSON.stringify({ask,grant,tokenStatus:token.status,returnedScope:result.scope,refreshIssued:!!result.refresh_token,error:result.error||null}));
   expect(token.status).toBe(200); expect(result.access_token).toBeTruthy();
   expect(result.scope.split(" ")).toEqual(grant); expect(result.refresh_token).toBeTruthy();
   const list=await req("/mcp",{method:"POST",headers:{"content-type":"application/json","accept":"application/json, text/event-stream","mcp-protocol-version":"2025-11-25","mcp-method":"tools/list",authorization:"Bearer "+result.access_token},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list",params:{}})});
   let raw=await list.text();let data:any;try {data=JSON.parse(raw)}catch{data=JSON.parse(raw.split("\n").find(s=>s.startsWith("data: "))!.slice(6))};
-  console.log("LIST",JSON.stringify({ask,grant,httpStatus:list.status,count:data.result?.tools?.length,error:data.error?.code||null}));
   expect(list.status).toBe(200);expect(data.result.tools.map((t: {name:string})=>t.name).sort()).toEqual([...OPS.values()].filter(o=>!o.webOnly&&grant.includes(o.scope as Scope)).map(o=>o.name).sort());
  }
 });
