@@ -4,6 +4,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { buildServer } from "../src/worker/mcp";
 import type { Ctx, Scope } from "../src/core/base";
 import { OPS } from "../src/core/ops";
+import { schemaOperation } from "../src/core/schema";
 import { env } from "./helpers";
 
 const sets: Scope[][] = [
@@ -33,4 +34,30 @@ it("discovery with all independently selected OAuth grants", async () => {
   }
   await waitOnExecutionContext(execution);
  }
+});
+
+
+it("advertises compatible Unicode key schemas without relaxing runtime checks", async () => {
+  for (const key of ["日本語", "a_1ー・", "𠮷".repeat(60)]) {
+    expect(schemaOperation.safeParse({ op: "add_table", name: "表", key }).success).toBe(true);
+  }
+  for (const key of ["", "a-b", "a b", "😀", "𠮷".repeat(61)]) {
+    expect(schemaOperation.safeParse({ op: "add_table", name: "表", key }).success).toBe(false);
+  }
+  const ctx: Ctx = { env, user: { id: "u_probe", name: "probe", can_create_database: false }, actor: "ai", via: "mcp", scopes: new Set(["read", "write", "schema", "destructive"]) };
+  const handler = createMcpHandler(() => buildServer(ctx), { allowedHostnames: ["app.test"], allowedOriginHostnames: ["app.test"] });
+  const execution = createExecutionContext();
+  const response = await handler(new Request("https://app.test/mcp", {
+    method: "POST",
+    headers: { host: "app.test", "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "probe", version: "1.0" }, "io.modelcontextprotocol/clientCapabilities": {} } } }),
+  }), {}, execution);
+  expect(response.status).toBe(200);
+  const data: any = await response.json();
+  expect(data.result.tools).toHaveLength(41);
+  const tool = data.result.tools.find((entry: any) => entry.name === "update_schema");
+  const serialized = JSON.stringify(tool.inputSchema);
+  expect(serialized).not.toContain("\\p{");
+  expect(serialized).toContain('"minLength":1,"maxLength":60');
+  await waitOnExecutionContext(execution);
 });

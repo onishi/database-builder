@@ -8,7 +8,11 @@ import { normalize } from "../shared/text";
 const KEY = /^[\p{L}\p{N}_ー・]{1,60}$/u;
 const ref = z.string().min(1).describe("ID、key、または表示名");
 const name = z.string().trim().min(1).max(100);
-const key = z.string().regex(KEY, "keyは文字・数字・_ だけ、60文字以内").optional().describe("省略すると表示名から作る");
+// Unicode property escapes are valid with the JS /u flag, but some MCP clients
+// reject them in JSON Schema. Keep identical server-side validation and expose
+// the compatible length bounds as metadata (counting Unicode code points).
+const key = z.string().refine((value) => KEY.test(value), "keyは文字・数字・_ だけ、60文字以内")
+  .meta({ minLength: 1, maxLength: 60 }).optional().describe("省略すると表示名から作る");
 const fieldDef = z.object({
   key, name,
   type: z.enum(FIELD_TYPES),
