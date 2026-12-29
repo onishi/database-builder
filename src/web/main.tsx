@@ -36,14 +36,13 @@ function Home({ me }: { me: Row }) {
 }
 
 const SCOPES: [string, string][] = [["read", "読む"], ["write", "書く"], ["schema", "構造を変える"], ["destructive", "削除する"]];
-function Account({ me }: { me: Row }) {
+function Account() {
   const s = useLoad(() => call("/api/connections"), []);
   const toast = useToast();
   const run = async (f: () => Promise<unknown>, text: string) => { try { await f(); toast({ text }); await s.reload(); } catch (e) { toast({ text: (e as Error).message, error: true }); } };
   return (
-    <main className="read"><h1>AIの接続</h1>
-      <section className="panel"><h2>つなぎ方</h2><p>Claudeなど、リモートMCPに対応したAIに次のURLを追加し、Wagaya Auth でログインします。</p>
-        <p className="copy"><code>{me.mcp_url}</code> <button onClick={() => navigator.clipboard.writeText(me.mcp_url).then(() => toast({ text: "コピーしました" }))}>コピー</button></p><p>Claude Code の場合：<code>claude mcp add --transport http database-builder {me.mcp_url}</code></p></section>
+    <main className="read"><div className="bar"><h1>AIの接続管理</h1><a className="btn primary" href="/mcp">新しいAIを接続</a></div>
+      <p className="hint">ここにはあなたが許可したAIの接続だけが表示されます。権限の確認・縮小や、接続の解除ができます。</p>
       <State s={s}>{!s.data?.connections.length && <p className="empty">接続中のAIはありません。</p>}
         {s.data?.connections.map((c: Row) => { const have = c.scopes.split(" "); return <section className="panel" key={c.id}><header><h2>{c.client_name}</h2><button className="danger" onClick={() => confirm(`「${c.client_name}」の接続を切りますか？`) && run(() => call(`/api/connections/${c.id}`, { method: "DELETE" }), "接続を切りました")}>接続を切る</button></header>
           <p><small>接続：{when(c.created_at)}　最後に使用：{when(c.last_used_at) || "まだ"}</small></p><div className="checks">{SCOPES.map(([k, n]) => <label key={k}><input type="checkbox" checked={have.includes(k)} disabled={k === "read" || !have.includes(k)} onChange={() => run(() => call(`/api/connections/${c.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ scopes: have.filter((x: string) => x !== k) }) }), `「${n}」の権限を外しました`)} />{n}</label>)}</div></section>; })}
@@ -161,7 +160,7 @@ function App() {
   for (const o of me.data.origins as string[]) origins.add(o);
   for (const [k, v] of Object.entries(me.data.slugs as Record<string, string>)) if (!slugs.has(k)) slugs.set(k, v);
   if (to) return <Database key={slugs.get(to.ref) ?? to.ref} id={slugs.get(to.ref) ?? to.ref} at={to.ref} rest={to.rest} url={url} />;
-  return <><header className="top"><A className="name" href="/">database-builder</A><button onClick={() => fetch("/auth/logout", { method: "POST" }).then(() => (location.href = "/auth/login"))}>ログアウト</button></header>{a === "account" ? <Account me={me.data} /> : a === "admins" && me.data.user.is_owner ? <Admins /> : a ? <p className="empty">ページが見つかりません。</p> : <Home me={me.data} />}</>;
+  return <><header className="top"><A className="name" href="/">database-builder</A><button onClick={() => fetch("/auth/logout", { method: "POST" }).then(() => (location.href = "/auth/login"))}>ログアウト</button></header>{a === "account" ? <Account /> : a === "admins" && me.data.user.is_owner ? <Admins /> : a ? <p className="empty">ページが見つかりません。</p> : <Home me={me.data} />}</>;
 }
 const booted = takeBoot();
 keepScroll();
