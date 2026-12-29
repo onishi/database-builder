@@ -37,6 +37,34 @@ describe("使える人", () => {
 });
 
 describe("HTTP", () => {
+  it("ブラウザーの通常遷移だけにMCP接続案内を表示する", async () => {
+    const browser = { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+    const r = await req("/mcp", { headers: browser });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/html");
+    expect(r.headers.get("cache-control")).toContain("no-store");
+    expect(r.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    const html = await r.text();
+    expect(html).toContain('value="https://app.test/mcp"');
+    expect(html).toContain("URLをコピー");
+    expect(html).not.toContain('id="boot"');
+    // MCPの通常のHTTPリクエストはOAuthプロバイダーへそのまま渡す。
+    const machine: Record<string, string>[] = [{}, { accept: "text/event-stream" }, { accept: "application/json, text/event-stream" }, { accept: "text/html" }, { ...browser, "sec-fetch-mode": "cors" }, { ...browser, accept: "text/html;q=0, */*" }, { ...browser, "mcp-protocol-version": "2025-11-25" }, { ...browser, "mcp-session-id": "test" }, { ...browser, authorization: "Bearer invalid" }];
+    for (const headers of machine) {
+      const denied = await req("/mcp", { headers });
+      expect(denied.status).toBe(401);
+      expect(denied.headers.get("www-authenticate")).toContain("Bearer");
+      expect(await denied.text()).not.toContain("URLをコピー");
+    }
+    for (const method of ["POST", "HEAD", "DELETE"]) {
+      const denied = await req("/mcp", { method, headers: browser });
+      expect(denied.status).toBe(401);
+    }
+    const ctx = createExecutionContext();
+    const alt = await worker.fetch(new Request("https://alt.test/mcp", { headers: browser }), { ...wenv, ALT_ORIGINS: "https://alt.test" }, ctx);
+    expect((await alt.text())).toContain('value="https://alt.test/mcp"');
+    await waitOnExecutionContext(ctx);
+  });
   it("AIクライアントにサービス名を伝える", async () => {
     const r = await req("/.well-known/oauth-protected-resource/mcp");
     expect(await r.json()).toMatchObject({ resource: "https://app.test/mcp", resource_name: "Database Builder" });

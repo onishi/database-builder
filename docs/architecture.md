@@ -106,10 +106,10 @@ flowchart LR
 | `GET /api/export/<データベースID>`、`POST /api/import` | ZIPの書き出しと読み込み |
 | `/auth/login`、`/auth/callback`、`POST /auth/logout` | 画面のログイン |
 | `/invite/<トークン>` | 招待の受け取り |
-| `/authorize`、`/oauth/callback`、`/token`、`/register`、`/mcp` | MCPのOAuthと接続先 |
+| `/authorize`、`/oauth/callback`、`/token`、`/register`、`/mcp` | MCPのOAuthと接続先。`GET /mcp` をブラウザーで直接開いた場合だけ接続案内を返す |
 | それ以外 | 画面のHTML。最初の表示に要るデータを添える |
 
-ログイン前でも、画面の枠だけのHTMLは返る。データはAPIが`401`で断る。
+ログイン前でも、画面の枠だけのHTMLは返る。データはAPIが`401`で断る。`/mcp` の案内は HTML を受け付けるブラウザーの通常の文書遷移に限り、認証・MCPヘッダーのあるリクエストと Streamable HTTP の GET/POST はこれまでどおり OAuth プロバイダーへ渡す。案内には個別データや接続状態を含めず、URL は設定された現在のオリジンから作る。
 
 ## 画面のURL
 
